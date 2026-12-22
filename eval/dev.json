@@ -1,0 +1,22 @@
+[
+  {"query": "remote python jobs", "expected": {"remote": true, "skill": "Python"}},
+  {"query": "data engineer in NYC", "expected": {"titleContains": "Data Engineer", "location": "New York"}},
+  {"query": "ML engineer roles paying over 150k", "expected": {"titleContains": "ML Engineer", "minSalary": 150000}},
+  {"query": "backend jobs using kafka in Austin", "expected": {"titleContains": "Backend Engineer", "location": "Austin", "skill": "Kafka"}},
+  {"query": "on-site data scientist in Boston", "expected": {"titleContains": "Data Scientist", "location": "Boston", "remote": false}},
+  {"query": "full stack react", "expected": {"titleContains": "Full Stack Engineer", "skill": "React"}},
+  {"query": "work from home AI engineer with LLMs", "expected": {"titleContains": "AI Engineer", "remote": true, "skill": "LLMs"}},
+  {"query": "SWE jobs in seattle at least $140,000", "expected": {"titleContains": "Software Engineer", "location": "Seattle", "minSalary": 140000}},
+  {"query": "k8s jobs in chicago", "expected": {"location": "Chicago", "skill": "Kubernetes"}},
+  {"query": "anything in the bay area with typescript", "expected": {"location": "San Francisco", "skill": "TypeScript"}},
+  {"query": "postgres backend engineer 130k+", "expected": {"titleContains": "Backend Engineer", "minSalary": 130000, "skill": "PostgreSQL"}},
+  {"query": "machine learning engineer pytorch remote", "expected": {"titleContains": "ML Engineer", "remote": true, "skill": "PyTorch"}},
+  {"query": "in office jobs in SF", "expected": {"location": "San Francisco", "remote": false}},
+  {"query": "data science roles", "expected": {"titleContains": "Data Scientist"}},
+  {"query": "node.js developer jobs", "expected": {"skill": "Node.js"}},
+  {"query": "spark data engineering jobs above 120k", "expected": {"titleContains": "Data Engineer", "minSalary": 120000, "skill": "Spark"}},
+  {"query": "remote", "expected": {"remote": true}},
+  {"query": "software engineer java new york", "expected": {"titleContains": "Software Engineer", "location": "New York", "skill": "Java"}},
+  {"query": "RAG engineer roles", "expected": {"skill": "RAG"}},
+  {"query": "docker jobs paying 160k or more", "expected": {"minSalary": 160000, "skill": "Docker"}}
+]

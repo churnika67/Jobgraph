@@ -1,0 +1,17 @@
+[
+  {"query": "six figure remote python gigs", "expected": {"remote": true, "minSalary": 100000, "skill": "Python"}},
+  {"query": "data eng jobs between 120 and 150k", "expected": {"titleContains": "Data Engineer", "minSalary": 120000}},
+  {"query": "pythn developer in new yrok", "expected": {"location": "New York", "skill": "Python"}},
+  {"query": "machine-learning engineer, hybrid or onsite in Seattle", "expected": {"titleContains": "ML Engineer", "location": "Seattle", "remote": false}},
+  {"query": "I don't want to commute, any data scientist role", "expected": {"titleContains": "Data Scientist", "remote": true}},
+  {"query": "roles where I'd build retrieval-augmented generation systems", "expected": {"skill": "RAG"}},
+  {"query": "200 thousand dollar backend jobs", "expected": {"titleContains": "Backend Engineer", "minSalary": 200000}},
+  {"query": "front-end + back-end engineer using react", "expected": {"titleContains": "Full Stack Engineer", "skill": "React"}},
+  {"query": "jobs in the Big Apple for someone who knows Postgres", "expected": {"location": "New York", "skill": "PostgreSQL"}},
+  {"query": "AI engineer, base pay no less than 180k, Texas capital", "expected": {"titleContains": "AI Engineer", "location": "Austin", "minSalary": 180000}},
+  {"query": "deep learning research engineer with pytorch who can work from anywhere", "expected": {"titleContains": "ML Engineer", "remote": true, "skill": "PyTorch"}},
+  {"query": "containerization roles in Beantown", "expected": {"location": "Boston", "skill": "Docker"}},
+  {"query": "a data scientist job that is NOT in New York", "expected": {"titleContains": "Data Scientist"}},
+  {"query": "streaming data engineer (kafka) in the windy city", "expected": {"titleContains": "Data Engineer", "location": "Chicago", "skill": "Kafka"}},
+  {"query": "software engineer earning 130,000+ per year, remote", "expected": {"titleContains": "Software Engineer", "remote": true, "minSalary": 130000}}
+]

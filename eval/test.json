@@ -1,0 +1,22 @@
+[
+  {"query": "Remote-friendly data engineering roles that use AWS", "expected": {"titleContains": "Data Engineer", "remote": true, "skill": "AWS"}},
+  {"query": "looking for a backend role in boston, salary 125k and up", "expected": {"titleContains": "Backend Engineer", "location": "Boston", "minSalary": 125000}},
+  {"query": "graphql jobs", "expected": {"skill": "GraphQL"}},
+  {"query": "I want an AI engineer job in Manhattan", "expected": {"titleContains": "AI Engineer", "location": "New York"}},
+  {"query": "entry level data scientist, wfh", "expected": {"titleContains": "Data Scientist", "remote": true}},
+  {"query": "sql heavy roles in Austin TX", "expected": {"location": "Austin", "skill": "SQL"}},
+  {"query": "fullstack engineer w/ react in seattle", "expected": {"titleContains": "Full Stack Engineer", "location": "Seattle", "skill": "React"}},
+  {"query": "Software developer jobs with salary more than 170000", "expected": {"titleContains": "Software Engineer", "minSalary": 170000}},
+  {"query": "no remote please, ML engineer in San Francisco", "expected": {"titleContains": "ML Engineer", "location": "San Francisco", "remote": false}},
+  {"query": "jobs that need LLM experience", "expected": {"skill": "LLMs"}},
+  {"query": "chicago data engineer kafka", "expected": {"titleContains": "Data Engineer", "location": "Chicago", "skill": "Kafka"}},
+  {"query": "deep learning jobs with torch", "expected": {"skill": "PyTorch"}},
+  {"query": "backend roles 150k plus", "expected": {"titleContains": "Backend Engineer", "minSalary": 150000}},
+  {"query": "TypeScript remote jobs", "expected": {"remote": true, "skill": "TypeScript"}},
+  {"query": "data scientist in NYC making at least 140k", "expected": {"titleContains": "Data Scientist", "location": "New York", "minSalary": 140000}},
+  {"query": "software engineering, in person, boston", "expected": {"titleContains": "Software Engineer", "location": "Boston", "remote": false}},
+  {"query": "pyspark jobs", "expected": {"skill": "Spark"}},
+  {"query": "AI roles in the Bay Area over $200k", "expected": {"location": "San Francisco", "minSalary": 200000}},
+  {"query": "kubernetes or docker jobs in seattle", "expected": {"location": "Seattle", "skill": "Kubernetes"}},
+  {"query": "a job writing java microservices, remote ok", "expected": {"remote": true, "skill": "Java"}}
+]
