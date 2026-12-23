@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { openDb, seed } from "./db.js";
 import { buildServer } from "./server.js";
 import { importDue, importJobs } from "./ingest/run.js";
+import { fillRequirements } from "./eligibility/fill.js";
 
 if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
   console.error("JWT_SECRET must be set in production.");
@@ -16,6 +17,9 @@ if (n === 0 && process.env.SEED !== "0") {
   await seed(db);
   console.log("Created the demo accounts and demo employer.");
 }
+
+// Jobs read by an older version of the rules reader are read again.
+await fillRequirements(db);
 
 // Real jobs: import from the company boards when the last import is more than 20 hours old.
 // Checked at start-up and every hour while the server is awake. IMPORT=0 turns it off.

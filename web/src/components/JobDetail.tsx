@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Application, CATEGORY_LABEL, Job, LEVEL_LABEL, Q, STATUS_LABEL, ago, gql, salary } from "../api";
+import { Application, CATEGORY_LABEL, Job, LEVEL_LABEL, Q, STATUS_LABEL, VERDICT_LABEL, ago, gql, salary } from "../api";
 import { useSession } from "../auth";
 import { CompanyLogo } from "./CompanyLogo";
+
+const ICON = { PASS: "✓", WARN: "!", FAIL: "✕", UNKNOWN: "?" } as const;
 
 interface Props {
   id: string;
@@ -69,9 +71,9 @@ export function JobDetail({ id, onChange, full }: Props) {
       <div className="facts">
         {pay && <span className="pill">{pay}</span>}
         <span className="pill">{LEVEL_LABEL[job.level]}</span>
-        <span className="pill">{job.employmentType}</span>
+        {job.employmentType && job.employmentType !== LEVEL_LABEL[job.level] && <span className="pill">{job.employmentType}</span>}
         <span className="pill">{CATEGORY_LABEL[job.category]}</span>
-        {job.department && <span className="pill">{job.department}</span>}
+        {job.department && ![LEVEL_LABEL[job.level], job.employmentType].includes(job.department) && <span className="pill">{job.department}</span>}
       </div>
 
       {job.status === "CLOSED" ? <p className="notice">This job is closed and no longer taking applications.</p> : (
@@ -94,6 +96,38 @@ export function JobDetail({ id, onChange, full }: Props) {
           {isCandidate && <button className="btn ghost" disabled={busy} onClick={toggleSave} aria-pressed={job.saved}>{job.saved ? "Saved" : "Save"}</button>}
           {!me && <Link className="btn ghost" to={`/login?next=/jobs/${job.id}`}>Save</Link>}
         </div>
+      )}
+
+      {job.eligibility ? (
+        <section className={`elig-box ${job.eligibility.verdict.toLowerCase()}`} aria-label="Can you get this job?">
+          <h2>{VERDICT_LABEL[job.eligibility.verdict]}</h2>
+          {(!job.eligibility.checks?.length || job.eligibility.verdict === "ELIGIBLE") && <p>{job.eligibility.summary}</p>}
+          {job.eligibility.checks && job.eligibility.checks.length > 0 && (
+            <ul className="checks">
+              {job.eligibility.checks.map((c, i) => (
+                <li key={i} className={c.outcome.toLowerCase()}>
+                  <span className="icon-dot" aria-hidden="true">{ICON[c.outcome]}</span>
+                  <div>
+                    <p>{c.message}</p>
+                    <blockquote>“{c.quote}”</blockquote>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {job.eligibility.verdict === "NEEDS_PROFILE" && <p className="small"><Link to="/profile#eligibility">Add your work authorization, graduation date and experience</Link> so every job gets a verdict.</p>}
+          <p className="muted small">Read from the posting by JobGraph. Rules can change, so confirm anything important with the recruiter.</p>
+        </section>
+      ) : job.requirements.length > 0 && (
+        <section className="elig-box rule" aria-label="Rules in this posting">
+          <h2>Rules in this posting</h2>
+          <ul className="checks">
+            {job.requirements.map((r, i) => (
+              <li key={i} className="unknown"><span className="icon-dot" aria-hidden="true">•</span><div><p><b>{r.label}</b></p><blockquote>“{r.quote}”</blockquote></div></li>
+            ))}
+          </ul>
+          {!me && <p className="small"><Link to="/signup">Create a free account</Link> to see whether these rule you out.</p>}
+        </section>
       )}
 
       {isCandidate && job.skills.length > 0 && (

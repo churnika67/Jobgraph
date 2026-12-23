@@ -17,7 +17,7 @@ const POSTED: [string, string][] = [["", "Any time"], ["1", "Past 24 hours"], ["
 const PAY: [string, string][] = [["", "Any salary"], ["80000", "$80K+"], ["120000", "$120K+"], ["150000", "$150K+"], ["200000", "$200K+"]];
 
 export function JobsPage() {
-  const { token } = useSession();
+  const { token, me } = useSession();
   const [params, setParams] = useSearchParams();
   const [result, setResult] = useState<Result | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -38,6 +38,7 @@ export function JobsPage() {
     postedWithinDays: params.get("posted") ? Number(params.get("posted")) : null,
     easyApplyOnly: params.get("easy") === "1" ? true : null,
     location: params.get("loc") || null,
+    eligibleOnly: params.get("elig") === "1" ? true : null,
   }), [params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key: string, value: string | null) => {
@@ -101,10 +102,15 @@ export function JobsPage() {
           {PAY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
         <button className={params.get("remote") === "1" ? "chip on" : "chip"} aria-pressed={params.get("remote") === "1"} onClick={() => set("remote", params.get("remote") === "1" ? null : "1")}>Remote</button>
+        {me?.role === "CANDIDATE" && (
+          <button className={params.get("elig") === "1" ? "chip on elig" : "chip elig"} aria-pressed={params.get("elig") === "1"}
+            title="Hide jobs whose posting rules you out: sponsorship, citizenship, clearance, graduation date or experience"
+            onClick={() => set("elig", params.get("elig") === "1" ? null : "1")}>Jobs I can get</button>
+        )}
         <button className={params.get("easy") === "1" ? "chip on" : "chip"} aria-pressed={params.get("easy") === "1"} onClick={() => set("easy", params.get("easy") === "1" ? null : "1")}>Easy Apply</button>
         <input className="loc" aria-label="Location" placeholder="City or state" defaultValue={params.get("loc") ?? ""}
           onKeyDown={(e) => { if (e.key === "Enter") set("loc", (e.target as HTMLInputElement).value.trim() || null); }} />
-        {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc")) ? (
+        {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc") || params.get("elig")) ? (
           <button className="link" onClick={() => setParams(q ? { q } : {})}>Reset</button>
         ) : null}
       </div>

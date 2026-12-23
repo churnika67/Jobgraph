@@ -184,3 +184,27 @@ label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weig
   .two { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .app-card.flash { animation: none; } }
+
+/* Eligibility */
+.verdict { display: inline-block; width: fit-content; font-size: 12.5px; font-weight: 600; border-radius: 4px; padding: 1px 8px; margin-top: 4px; }
+.verdict.eligible { background: var(--good-soft); color: var(--good); }
+.verdict.check { background: #fff4d6; color: #8a5a00; }
+.verdict.not_eligible { background: #fdecea; color: var(--bad); }
+.verdict.needs_profile, .verdict.rule { background: var(--soft); color: #38434f; }
+.chip.elig { border-color: var(--good); color: var(--good); }
+.chip.elig.on { color: #fff; }
+.elig-box { border-radius: 10px; padding: 14px 16px; border: 1px solid var(--line); background: #fff; }
+.elig-box.eligible { background: var(--good-soft); border-color: #b7e1c4; }
+.elig-box.check { background: #fffaeb; border-color: #f5d48a; }
+.elig-box.not_eligible { background: #fef3f2; border-color: #f4c7c3; }
+.elig-box.not_eligible h2 { color: var(--bad); }
+.elig-box.eligible h2 { color: var(--good); }
+.elig-box.check h2 { color: #8a5a00; }
+.checks { list-style: none; padding: 0; margin: 10px 0 6px; display: grid; gap: 10px; }
+.checks li { display: flex; gap: 10px; align-items: flex-start; }
+.checks p { margin: 0; }
+.icon-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #e7e9ec; color: #38434f; margin-top: 1px; }
+.checks .pass .icon-dot { background: var(--good); color: #fff; }
+.checks .warn .icon-dot { background: #e0a100; color: #fff; }
+.checks .fail .icon-dot { background: var(--bad); color: #fff; }
+blockquote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid #c9ced3; color: var(--muted); font-size: 13px; font-style: italic; background: rgba(255,255,255,.6); }

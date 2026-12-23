@@ -8,13 +8,14 @@ const company = { id: "1", name: "Northwind Labs", slug: "northwind-labs", websi
 const summary = {
   id: "7", title: "Data Engineer", location: "New York, NY", remote: false, level: "MID", category: "DATA_AI",
   salaryMin: 120000, salaryMax: 150000, postedAt: new Date().toISOString(), easyApply: true, saved: false, matchScore: 0.5,
-  company, myApplication: null,
+  company, myApplication: null, requirements: [], eligibility: null,
 };
 const job = { ...summary, department: "Data", employmentType: "Full-time", applyUrl: null, description: "<p>Build pipelines.</p>",
   skills: ["Python", "SQL"], missingSkills: ["SQL"], applicationCount: 0, status: "OPEN" };
 const external = { ...job, id: "8", title: "Backend Engineer", easyApply: false, applyUrl: "https://boards.example.com/8", company: { ...company, name: "Globex", source: "greenhouse" } };
 const candidate = { id: "2", name: "Alex Rivera", email: "a@example.com", role: "CANDIDATE", headline: "", location: "", skills: ["Python"],
-  company: null, resume: { filename: "alex.txt", updatedAt: "2026-12-01", skills: ["Python"], downloadPath: "/files/resume/2" }, unreadNotifications: 0 };
+  company: null, resume: { filename: "alex.txt", updatedAt: "2026-12-01", skills: ["Python"], downloadPath: "/files/resume/2" }, unreadNotifications: 0,
+  workAuthorization: "STUDENT_VISA", graduation: "2026-12", yearsExperience: 1, hasClearance: false };
 const employer = { ...candidate, id: "3", name: "Jordan Lee", role: "EMPLOYER", company, resume: null };
 const application = (status: string) => ({ id: "a1", status, kind: "EASY_APPLY", notes: "", appliedAt: "2026-12-01", updatedAt: "2026-12-01",
   job: { id: "7", title: "Data Engineer", location: "New York, NY", company: { name: "Northwind Labs", slug: "northwind-labs" } } });
@@ -108,6 +109,45 @@ describe("job seeker", () => {
     mockApi(null);
     renderAt("/jobs/7");
     expect(await screen.findByRole("link", { name: /Sign in to Easy Apply/ })).toBeInTheDocument();
+  });
+});
+
+describe("can I get this job?", () => {
+  const ruledOut = {
+    ...job, id: "9", title: "Software Engineer Intern",
+    requirements: [{ kind: "GRAD_WINDOW", label: "Graduating Dec 2027 to Jun 2028", quote: "Graduating between December 2027 and June 2028." }],
+    eligibility: { verdict: "NOT_ELIGIBLE", summary: "Wants people graduating between Dec 2027 and Jun 2028. You graduate Dec 2026.",
+      checks: [{ kind: "GRAD_WINDOW", outcome: "FAIL", message: "Wants people graduating between Dec 2027 and Jun 2028. You graduate Dec 2026.", quote: "Graduating between December 2027 and June 2028." }] },
+  };
+
+  it("shows the verdict with the reason and the sentence it came from", async () => {
+    localStorage.setItem("jobgraph.token", "t");
+    mockApi(candidate, { "job(id": { job: ruledOut } });
+    renderAt("/jobs/9");
+    const box = await screen.findByRole("region", { name: "Can you get this job?" });
+    expect(within(box).getByRole("heading", { name: "Not eligible" })).toBeInTheDocument();
+    expect(within(box).getByText("“Graduating between December 2027 and June 2028.”")).toBeInTheDocument();
+  });
+
+  it("filters to jobs the job seeker can get", async () => {
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate);
+    renderAt("/?q=engineer");
+    await screen.findByText(/2 results/);
+    await userEvent.click(screen.getByRole("button", { name: "Jobs I can get" }));
+    await waitFor(() => expect(calls.filter((c) => c.query.includes("searchJobs")).at(-1)!.variables.filter).toMatchObject({ eligibleOnly: true }));
+  });
+
+  it("saves work authorization and graduation date on the profile", async () => {
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate, { "updateProfile": { updateProfile: { ...candidate, workAuthorization: "US_CITIZEN" } } });
+    renderAt("/profile");
+    const select = await screen.findByLabelText("Work authorization in the US");
+    await waitFor(() => expect(select).toHaveValue("STUDENT_VISA"));
+    await userEvent.selectOptions(select, "US_CITIZEN");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.find((c) => c.query.includes("updateProfile"))!.variables.input)
+      .toEqual({ workAuthorization: "US_CITIZEN", graduation: "2026-12", yearsExperience: 1, hasClearance: false }));
   });
 });
 

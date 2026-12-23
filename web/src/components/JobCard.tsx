@@ -1,4 +1,4 @@
-import { JobSummary, LEVEL_LABEL, STATUS_LABEL, ago, salary } from "../api";
+import { JobSummary, LEVEL_LABEL, STATUS_LABEL, VERDICT_LABEL, ago, salary } from "../api";
 import { CompanyLogo } from "./CompanyLogo";
 
 export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: boolean; onSelect: () => void }) {
@@ -11,6 +11,11 @@ export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: b
           <strong className="job-title">{job.title}</strong>
           <span>{job.company.name}</span>
           <span className="muted">{job.location}{job.remote && !/remote/i.test(job.location) ? " (Remote)" : ""}</span>
+          {job.eligibility ? (
+            <span className={`verdict ${job.eligibility.verdict.toLowerCase()}`} title={job.eligibility.summary}>
+              {VERDICT_LABEL[job.eligibility.verdict]}{job.eligibility.verdict === "NOT_ELIGIBLE" || job.eligibility.verdict === "CHECK" ? `: ${short(job.eligibility.summary)}` : ""}
+            </span>
+          ) : job.requirements[0] && <span className="verdict rule">{job.requirements.slice(0, 2).map((r) => r.label).join(" · ")}</span>}
           <div className="meta">
             {pay && <span className="pill">{pay}</span>}
             <span className="pill">{LEVEL_LABEL[job.level]}</span>
@@ -25,4 +30,10 @@ export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: b
       </button>
     </li>
   );
+}
+
+/** First clause of a verdict, short enough for a card: "Requires US citizenship." -> "Requires US citizenship". */
+function short(s: string) {
+  const first = s.split(/(?<=\.)\s|, and |; /)[0].replace(/\.$/, "");
+  return first.length > 70 ? `${first.slice(0, 67)}…` : first;
 }

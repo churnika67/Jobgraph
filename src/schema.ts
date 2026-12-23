@@ -24,7 +24,41 @@ export const typeDefs = /* GraphQL */ `
     applications(status: ApplicationStatus): [Application!]!
     savedJobs: [Job!]!
     unreadNotifications: Int!
+    "Facts the eligibility check uses. Only visible to the user themselves."
+    workAuthorization: WorkAuthorization
+    "Graduation month, YYYY-MM."
+    graduation: String
+    yearsExperience: Int
+    hasClearance: Boolean!
   }
+
+  enum WorkAuthorization {
+    US_CITIZEN
+    PERMANENT_RESIDENT
+    "Allowed to work without sponsorship, now and later (for example an EAD)."
+    AUTHORIZED
+    "F-1 student: can work on CPT or OPT, will need an H-1B later."
+    STUDENT_VISA
+    NEEDS_SPONSORSHIP
+  }
+
+  "A knockout rule read from the posting, with the sentence it came from."
+  type Requirement { kind: String!, label: String!, quote: String! }
+
+  enum CheckOutcome { PASS WARN FAIL UNKNOWN }
+  type EligibilityCheck { kind: String!, outcome: CheckOutcome!, message: String!, quote: String! }
+
+  enum Verdict {
+    "Nothing in the posting rules the candidate out."
+    ELIGIBLE
+    "Something is worth checking, such as a soft no-sponsorship line or a small experience gap."
+    CHECK
+    "A rule in the posting rules the candidate out."
+    NOT_ELIGIBLE
+    "The posting has rules the candidate's profile can't answer yet."
+    NEEDS_PROFILE
+  }
+  type Eligibility { verdict: Verdict!, summary: String!, checks: [EligibilityCheck!]! }
 
   type Resume {
     filename: String!
@@ -76,6 +110,10 @@ export const typeDefs = /* GraphQL */ `
     "Share of the job's skills found in your profile and resume (0 to 1). Null when signed out."
     matchScore: Float
     missingSkills: [String!]!
+    "Sponsorship, citizenship, clearance, graduation, enrollment and experience rules found in the posting."
+    requirements: [Requirement!]!
+    "Whether the signed-in job seeker can get this job, checked against their profile. Null when signed out."
+    eligibility: Eligibility
   }
 
   type Candidate {
@@ -131,6 +169,8 @@ export const typeDefs = /* GraphQL */ `
     company: String
     easyApplyOnly: Boolean
     postedWithinDays: Int
+    "Hide jobs whose posting rules the signed-in job seeker out (sponsorship, citizenship, clearance, graduation date, experience)."
+    eligibleOnly: Boolean
   }
 
   type ParsedFilter {
@@ -160,7 +200,10 @@ export const typeDefs = /* GraphQL */ `
     companyName: String
   }
 
-  input ProfileInput { name: String, headline: String, location: String, skills: [String!] }
+  input ProfileInput {
+    name: String, headline: String, location: String, skills: [String!]
+    workAuthorization: WorkAuthorization, graduation: String, yearsExperience: Int, hasClearance: Boolean
+  }
 
   input JobInput {
     title: String!

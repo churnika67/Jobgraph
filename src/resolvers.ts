@@ -1,4 +1,6 @@
 import { GraphQLError } from "graphql";
+import { checkEligibility, eligibleSql, monthLabel, type Profile, type WorkAuthorization } from "./eligibility/check.js";
+import { extractRequirements, type Requirement, type Requirements } from "./eligibility/extract.js";
 import { z } from "zod";
 import * as he from "he";
 import type { DB } from "./db.js";
@@ -22,17 +24,18 @@ export type Context = {
 
 /** Job columns for lists. The description and search vector are large, so they are loaded only when asked for. */
 const JOB_COLS = `jobs.id, jobs.company_id, jobs.title, jobs.location, jobs.remote, jobs.salary_min, jobs.salary_max, jobs.posted_at,
-  jobs.source, jobs.apply_url, jobs.department, jobs.level, jobs.category, jobs.employment_type, jobs.status, jobs.posted_by`;
+  jobs.source, jobs.apply_url, jobs.department, jobs.level, jobs.category, jobs.employment_type, jobs.status, jobs.posted_by, jobs.requirements`;
 
 type JobRow = {
   id: number; company_id: number; title: string; location: string; remote: boolean; salary_min: number | null; salary_max: number | null;
   posted_at: string; source: string; apply_url: string | null; department: string; level: Level; employment_type: string;
-  status: string; posted_by: number | null; rank?: number;
+  status: string; posted_by: number | null; rank?: number; requirements: Requirements | null;
 };
 type UserRow = {
   id: number; name: string; email: string; password_hash: string; skills: string; role: "CANDIDATE" | "EMPLOYER";
   company_id: number | null; headline: string; location: string; resume_text: string | null; resume_filename: string | null;
   resume_updated_at: string | Date | null;
+  work_authorization: WorkAuthorization | null; graduation: string | null; years_experience: number | null; has_clearance: boolean;
 };
 type NotificationRow = { id: number; user_id: number; kind: string; message: string; job_id: number | null; application_id: number | null; created_at: string | Date; read_at: string | Date | null };
 
@@ -108,6 +111,7 @@ const filterSchema = z
     company: z.string().max(100).nullish(),
     easyApplyOnly: z.boolean().nullish(),
     postedWithinDays: z.number().int().min(1).max(365).nullish(),
+    eligibleOnly: z.boolean().nullish(),
   })
   .nullish();
 
@@ -184,11 +188,20 @@ async function pageJobs(db: DB, w: Where, sort: "NEWEST" | "RELEVANCE", keywords
   };
 }
 
-function listJobs(ctx: Context, rawFilter: unknown, sort: "NEWEST" | "RELEVANCE" | null | undefined, first: number, after?: string | null) {
+const profileOf = (u: UserRow): Profile => ({
+  workAuthorization: u.work_authorization, graduation: u.graduation, yearsExperience: u.years_experience, hasClearance: u.has_clearance,
+});
+
+async function listJobs(ctx: Context, rawFilter: unknown, sort: "NEWEST" | "RELEVANCE" | null | undefined, first: number, after?: string | null) {
   const parsed = filterSchema.safeParse(rawFilter);
   if (!parsed.success) throw err(parsed.error.issues[0].message, "BAD_USER_INPUT");
   const f = parsed.data ?? {};
   const w = buildWhere(f, { where: ["jobs.status = 'OPEN'"], params: [] });
+  if (f.eligibleOnly) {
+    const e = eligibleSql(profileOf(await viewer(ctx)));
+    w.where.push(`(${e.sql})`);
+    w.params.push(...e.params);
+  }
   const keywords = f.keywords?.trim() || null;
   return pageJobs(ctx.db, w, sort ?? (keywords ? "RELEVANCE" : "NEWEST"), keywords, first, after);
 }
@@ -214,6 +227,22 @@ async function notify(ctx: Context, db: DB, userId: number, kind: string, messag
 
 const STATUS_WORDS: Record<string, string> = { INTERVIEW: "moved you to the interview stage", OFFER: "made you an offer", REJECTED: "decided not to move forward" };
 
+/** Short label for a rule, for chips on job cards. */
+function requirementLabel(r: Requirement): string {
+  switch (r.kind) {
+    case "NO_SPONSORSHIP": return r.strength === "HARD" ? "No visa sponsorship" : "May not sponsor visas";
+    case "SPONSORS": return "Sponsors visas";
+    case "US_CITIZEN": return "US citizens only";
+    case "US_PERSON": return "US citizen or green card";
+    case "CLEARANCE": return r.active ? "Active clearance required" : "Security clearance";
+    case "GRAD_WINDOW":
+      return r.from && r.to ? (r.from.slice(0, 4) === r.to.slice(0, 4) && r.from.endsWith("-01") && r.to.endsWith("-12") ? `Graduating in ${r.from.slice(0, 4)}` : `Graduating ${monthLabel(r.from)} to ${monthLabel(r.to)}`)
+        : r.from ? `Graduating ${monthLabel(r.from)} or later` : `Graduating by ${monthLabel(r.to!)}`;
+    case "ENROLLED": return "Current students only";
+    case "MIN_YEARS": return `${r.years}+ years of experience`;
+  }
+}
+
 // ---- Input validation ------------------------------------------------------------------------------
 
 const email = z.string().trim().toLowerCase().email("Enter a valid email address.").max(200);
@@ -229,6 +258,10 @@ const profileSchema = z.object({
   headline: z.string().trim().max(200).nullish(),
   location: z.string().trim().max(100).nullish(),
   skills: z.array(z.string().trim().min(1).max(40)).max(40).nullish(),
+  workAuthorization: z.enum(["US_CITIZEN", "PERMANENT_RESIDENT", "AUTHORIZED", "STUDENT_VISA", "NEEDS_SPONSORSHIP"]).nullish(),
+  graduation: z.string().regex(/^(19|20)\d\d-(0[1-9]|1[0-2])$/, "Use YYYY-MM for the graduation month.").nullish(),
+  yearsExperience: z.number().int().min(0).max(60).nullish(),
+  hasClearance: z.boolean().nullish(),
 });
 const jobSchema = z
   .object({
@@ -397,8 +430,15 @@ export const resolvers = {
       const i = parse(profileSchema, input);
       return ctx.db.get(
         `UPDATE users SET name = COALESCE(?, name), headline = COALESCE(?, headline), location = COALESCE(?, location),
-           skills = COALESCE(?, skills) WHERE id = ? RETURNING *`,
-        [i.name ?? null, i.headline ?? null, i.location ?? null, i.skills ? [...new Set(i.skills)].join(",") : null, userId],
+           skills = COALESCE(?, skills), has_clearance = COALESCE(?, has_clearance),
+           work_authorization = CASE WHEN ? THEN ? ELSE work_authorization END,
+           graduation = CASE WHEN ? THEN ? ELSE graduation END,
+           years_experience = CASE WHEN ? THEN ?::smallint ELSE years_experience END
+         WHERE id = ? RETURNING *`,
+        // An explicit null clears a field; leaving it out keeps it.
+        [i.name ?? null, i.headline ?? null, i.location ?? null, i.skills ? [...new Set(i.skills)].join(",") : null, i.hasClearance ?? null,
+          i.workAuthorization !== undefined, i.workAuthorization ?? null, i.graduation !== undefined, i.graduation ?? null,
+          i.yearsExperience !== undefined, i.yearsExperience ?? null, userId],
       );
     },
     uploadResume: async (_: unknown, { file }: { file: File }, ctx: Context) => {
@@ -518,10 +558,10 @@ export const resolvers = {
       return ctx.db.tx(async (t) => {
         const job = (await t.get<JobRow>(
           `INSERT INTO jobs (company_id, company_name, title, location, remote, level, employment_type, department, salary_min, salary_max,
-             posted_at, source, description_html, description_text, posted_by, category)
-           VALUES (?, (SELECT name FROM companies WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, 'employer', ?, ?, ?, ?) RETURNING ${JOB_COLS.replace(/jobs\./g, "")}`,
+             posted_at, source, description_html, description_text, posted_by, category, requirements)
+           VALUES (?, (SELECT name FROM companies WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, 'employer', ?, ?, ?, ?, ?::jsonb) RETURNING ${JOB_COLS.replace(/jobs\./g, "")}`,
           [me.company_id, me.company_id, j.title, j.location, j.remote, j.level ?? levelFromTitle(j.title), j.employmentType, j.department,
-            j.salaryMin ?? null, j.salaryMax ?? null, html, j.description, me.id, categoryOf(j.title, j.department)],
+            j.salaryMin ?? null, j.salaryMax ?? null, html, j.description, me.id, categoryOf(j.title, j.department), JSON.stringify(extractRequirements(j.description))],
         ))!;
         const skills = extractSkills(j.title, j.description);
         if (skills.length)
@@ -576,6 +616,10 @@ export const resolvers = {
       return ctx.db.all(
         `SELECT ${JOB_COLS} FROM saved_jobs s JOIN jobs ON jobs.id = s.job_id WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 200`, [u.id]);
     },
+    workAuthorization: (u: UserRow, _: unknown, ctx: Context) => (ctx.userId === u.id ? u.work_authorization : null),
+    graduation: (u: UserRow, _: unknown, ctx: Context) => (ctx.userId === u.id ? u.graduation : null),
+    yearsExperience: (u: UserRow, _: unknown, ctx: Context) => (ctx.userId === u.id ? u.years_experience : null),
+    hasClearance: (u: UserRow, _: unknown, ctx: Context) => ctx.userId === u.id && u.has_clearance,
     unreadNotifications: async (u: UserRow, _: unknown, ctx: Context) =>
       ctx.userId !== u.id ? 0 : (await ctx.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = ? AND read_at IS NULL", [u.id]))!.n,
   },
@@ -614,6 +658,13 @@ export const resolvers = {
       if (ctx.userId == null) return [];
       const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
       return needed.filter((s) => !mine.has(s));
+    },
+    requirements: (j: JobRow) => (j.requirements?.items ?? []).map((r) => ({ kind: r.kind, label: requirementLabel(r), quote: r.quote })),
+    eligibility: async (j: JobRow, _: unknown, ctx: Context) => {
+      if (ctx.userId == null) return null;
+      const me = await viewer(ctx);
+      if (me.role !== "CANDIDATE") return null;
+      return checkEligibility(j.requirements, profileOf(me));
     },
   },
 

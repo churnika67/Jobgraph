@@ -21,13 +21,25 @@ export function fixtureState(): FixtureState {
   return { jobs: { acme: 60, globex: 50, initech: 40 }, broken: new Set(), dropFirst: new Set() };
 }
 
+/** Knockout rules written the way real postings write them, on a few Acme jobs (see test/eligibility.test.ts). */
+export const KNOCKOUTS: Record<number, string> = {
+  1: "<h3>What you bring</h3><ul><li>5+ years of experience building backend systems.</li></ul>",
+  2: "<p>Please note that visa sponsorship is not available now or in the future for this position.</p>",
+  3: "<p>Due to federal contract requirements, U.S. citizenship is required for this role.</p>",
+  6: "<p>You will graduate between Fall 2026 and Summer 2027 with a bachelor's or master's degree.</p>",
+  7: "<ul><li>Currently pursuing a degree, with a graduation date between December 2027 and June 2028.</li></ul>",
+  12: "<p>The company may not be able to support future H-1B sponsorship at this time.</p>",
+  13: "<p>Active TS/SCI security clearance required.</p>",
+};
+
 function job(board: string, i: number) {
   const title = TITLES[i % TITLES.length];
   const location = PLACES[(i * 7) % PLACES.length];
   const stack = STACKS[(i * 3) % STACKS.length];
   const salary = i % 3 === 0 ? null : { min: 100_000 + (i % 7) * 10_000, max: 140_000 + (i % 7) * 15_000 };
   const body = `<p>Join ${board} as a ${title}. You will build products with ${stack}.</p><ul><li>Ship features</li><li>Review code</li></ul>` +
-    (i === 0 ? `<script>alert("x")</script><p onclick="steal()">Unique word: zebrafish.</p>` : "");
+    (i === 0 ? `<script>alert("x")</script><p onclick="steal()">Unique word: zebrafish.</p>` : "") +
+    (board === "acme" ? KNOCKOUTS[i] ?? "" : "");
   return { i, title, location, salary, body };
 }
 

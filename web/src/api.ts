@@ -6,6 +6,11 @@ const API_ORIGIN = API_URL.startsWith("http") ? new URL(API_URL).origin : "";
 export type Role = "CANDIDATE" | "EMPLOYER";
 export type Level = "INTERN" | "ENTRY" | "MID" | "SENIOR" | "MANAGER";
 export type Category = "ENGINEERING" | "DATA_AI" | "PRODUCT" | "DESIGN" | "SALES_MARKETING" | "OPERATIONS" | "OTHER";
+export type WorkAuthorization = "US_CITIZEN" | "PERMANENT_RESIDENT" | "AUTHORIZED" | "STUDENT_VISA" | "NEEDS_SPONSORSHIP";
+export type Verdict = "ELIGIBLE" | "CHECK" | "NOT_ELIGIBLE" | "NEEDS_PROFILE";
+export type Outcome = "PASS" | "WARN" | "FAIL" | "UNKNOWN";
+export interface Requirement { kind: string; label: string; quote?: string }
+export interface Eligibility { verdict: Verdict; summary: string; checks?: { kind: string; outcome: Outcome; message: string; quote: string }[] }
 export type Status = "APPLIED" | "INTERVIEW" | "OFFER" | "REJECTED";
 export const STATUSES: Status[] = ["APPLIED", "INTERVIEW", "OFFER", "REJECTED"];
 
@@ -14,6 +19,7 @@ export interface JobSummary {
   id: string; title: string; location: string; remote: boolean; level: Level; category: Category; salaryMin: number | null;
   salaryMax: number | null; postedAt: string; easyApply: boolean; saved: boolean; matchScore: number | null;
   company: Company; myApplication: { id: string; status: Status; kind: string } | null;
+  requirements: Requirement[]; eligibility: Eligibility | null;
 }
 export interface Job extends JobSummary {
   department: string; employmentType: string; applyUrl: string | null; description: string; skills: string[];
@@ -27,6 +33,7 @@ export interface Me {
   id: string; name: string; email: string; role: Role; headline: string; location: string; skills: string[];
   company: Company | null; resume: { filename: string; updatedAt: string; skills: string[]; downloadPath: string } | null;
   unreadNotifications: number;
+  workAuthorization: WorkAuthorization | null; graduation: string | null; yearsExperience: number | null; hasClearance: boolean;
 }
 export interface Notification { id: string; kind: string; message: string; createdAt: string; read: boolean; job: { id: string } | null }
 
@@ -129,11 +136,13 @@ export function subscribe<T>(query: string, token: string, onData: (data: T) => 
 // ---- Queries ----
 
 const SUMMARY = `id title location remote level category salaryMin salaryMax postedAt easyApply saved matchScore
-  company { id name slug } myApplication { id status kind }`;
+  company { id name slug } myApplication { id status kind } requirements { kind label } eligibility { verdict summary }`;
 export const JOB_FIELDS = `${SUMMARY} department employmentType applyUrl description skills missingSkills applicationCount status
+  requirements { kind label quote } eligibility { verdict summary checks { kind outcome message quote } }
   company { id name slug website about source openJobs }`;
 const APP = `id status kind notes appliedAt updatedAt job { id title location company { name slug } }`;
-const ME = `id name email role headline location skills company { id name slug } resume { filename updatedAt skills downloadPath } unreadNotifications`;
+const ME = `id name email role headline location skills company { id name slug } resume { filename updatedAt skills downloadPath } unreadNotifications
+  workAuthorization graduation yearsExperience hasClearance`;
 
 export const Q = {
   me: `{ me { ${ME} } }`,
@@ -176,6 +185,16 @@ export const LEVEL_LABEL: Record<Level, string> = { INTERN: "Internship", ENTRY:
 export const CATEGORY_LABEL: Record<Category, string> = {
   ENGINEERING: "Software engineering", DATA_AI: "Data & AI", PRODUCT: "Product", DESIGN: "Design",
   SALES_MARKETING: "Sales & marketing", OPERATIONS: "Operations", OTHER: "Other",
+};
+export const WORK_AUTH_LABEL: Record<WorkAuthorization, string> = {
+  US_CITIZEN: "US citizen",
+  PERMANENT_RESIDENT: "Green card holder",
+  AUTHORIZED: "Authorized to work, no sponsorship needed (for example an EAD)",
+  STUDENT_VISA: "F-1 student (CPT or OPT now, H-1B later)",
+  NEEDS_SPONSORSHIP: "Need visa sponsorship to work",
+};
+export const VERDICT_LABEL: Record<Verdict, string> = {
+  ELIGIBLE: "You can apply", CHECK: "Worth checking", NOT_ELIGIBLE: "Not eligible", NEEDS_PROFILE: "Complete your profile",
 };
 export const STATUS_LABEL: Record<Status, string> = { APPLIED: "Applied", INTERVIEW: "Interview", OFFER: "Offer", REJECTED: "Rejected" };
 

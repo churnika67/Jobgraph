@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { fillRequirements } from "./eligibility/fill.js";
 import pg from "pg";
 import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { hashPassword } from "./auth.js";
@@ -185,8 +186,10 @@ export async function seed(db: DB) {
       [hash, company.id],
     ))!;
     await t.run(
-      `INSERT INTO users (name, email, password_hash, role, headline, location, skills, resume_text, resume_filename, resume_file, resume_updated_at)
-       VALUES ('Alex Rivera', 'candidate@example.com', ?, 'CANDIDATE', 'Software engineer, new grad', 'New York, NY', 'Python,TypeScript,React,SQL', ?, 'alex-rivera-resume.txt', ?, now())`,
+      `INSERT INTO users (name, email, password_hash, role, headline, location, skills, resume_text, resume_filename, resume_file, resume_updated_at,
+         work_authorization, graduation, years_experience)
+       VALUES ('Alex Rivera', 'candidate@example.com', ?, 'CANDIDATE', 'Software engineer, new grad', 'New York, NY', 'Python,TypeScript,React,SQL', ?, 'alex-rivera-resume.txt', ?, now(),
+         'STUDENT_VISA', '2027-05', 1)`,
       [hash, DEMO_RESUME, Buffer.from(DEMO_RESUME)],
     );
     for (const j of DEMO_JOBS) {
@@ -201,5 +204,6 @@ export async function seed(db: DB) {
       if (skills.length) await t.run(`INSERT INTO job_skills (job_id, skill) VALUES ${skills.map(() => "(?, ?)").join(", ")}`, skills.flatMap((s) => [job.id, s]));
     }
   });
+  await fillRequirements(db);
   db.queryCount = 0;
 }

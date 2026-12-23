@@ -2,6 +2,7 @@ import type { DB } from "../db.js";
 import { BOARDS, type Board } from "./sources.js";
 import { fetchGreenhouse, fetchLever, type Fetch } from "./boards.js";
 import type { NormalizedJob } from "./normalize.js";
+import { fillRequirements } from "../eligibility/fill.js";
 
 export type ImportResult = { boards: number; seen: number; inserted: number; updated: number; closed: number; errors: string[] };
 
@@ -30,7 +31,8 @@ async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJo
            title = EXCLUDED.title, company_name = EXCLUDED.company_name, location = EXCLUDED.location, remote = EXCLUDED.remote, department = EXCLUDED.department,
            employment_type = EXCLUDED.employment_type, level = EXCLUDED.level, category = EXCLUDED.category, salary_min = EXCLUDED.salary_min,
            salary_max = EXCLUDED.salary_max, apply_url = EXCLUDED.apply_url, description_html = EXCLUDED.description_html,
-           description_text = EXCLUDED.description_text, status = 'OPEN', last_seen_at = now(), updated_at = now()
+           description_text = EXCLUDED.description_text, status = 'OPEN', last_seen_at = now(), updated_at = now(),
+           requirements = CASE WHEN jobs.description_text = EXCLUDED.description_text THEN jobs.requirements END
          -- Rows that have not changed are left alone, so a daily refresh doesn't rewrite every job.
          WHERE jobs.status <> 'OPEN' OR jobs.title <> EXCLUDED.title OR jobs.company_name <> EXCLUDED.company_name OR jobs.location <> EXCLUDED.location
             OR jobs.description_text <> EXCLUDED.description_text OR jobs.apply_url IS DISTINCT FROM EXCLUDED.apply_url
@@ -80,6 +82,7 @@ export async function importJobs(db: DB, opts: { boards?: Board[]; fetchFn?: Fet
       log(`${board.name}: failed (${e instanceof Error ? e.message : e})`);
     }
   }
+  await fillRequirements(db);
   await db.run(
     "UPDATE import_runs SET finished_at = now(), boards = ?, seen = ?, inserted = ?, updated = ?, closed = ?, errors = ? WHERE id = ?",
     [result.boards, result.seen, result.inserted, result.updated, result.closed, result.errors.join("\n"), run.id],

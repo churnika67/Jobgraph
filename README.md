@@ -1,12 +1,21 @@
 # JobGraph
 
-A job portal with real jobs and two kinds of accounts. Job seekers search thousands of open roles pulled from company career boards, upload a resume, apply, and track every application. Employers post jobs, review applicants and their resumes, and move them through the hiring pipeline. Both sides get live notifications.
+**The job portal that tells you, before you apply, whether you can actually get the job.**
+
+Most early-career applications don't fail on skills. They fail on a rule buried in the posting: no visa sponsorship, US citizens only, a graduation window, current students only, an active clearance, years of experience. JobGraph reads those rules from every posting, checks them against your profile, and shows the verdict with the exact sentence it came from. For an F-1 student graduating in December 2026 with one year of experience, 153 of the 226 open entry-level and internship engineering and data jobs in JobGraph have a rule that rules them out. The "Jobs I can get" filter hides those, so the time goes into the 73 that remain.
+
+It is also a full job portal, with real jobs and two kinds of accounts. Job seekers search thousands of open roles pulled from company career boards, upload a resume, apply, and track every application. Employers post jobs, review applicants and their resumes, and move them through the hiring pipeline. Both sides get live notifications.
 
 **Live:** [jobgraph-eight.vercel.app](https://jobgraph-eight.vercel.app). Try it with the demo accounts on the sign-in page (job seeker `candidate@example.com`, employer `employer@example.com`, password `demo-password`), or create your own. The free API server sleeps when idle, so the first request can take about a minute.
 
-![Search across real jobs](docs/search.png)
+![Not eligible, with the sentence from the posting](docs/eligibility.png)
 
 ## What it does
+
+**Can you get this job?**
+- Every posting is read for knockout rules: visa sponsorship (refused, refused only for H-1B, or offered), US citizenship, US person (export control), security clearance (active, or must obtain), graduation window, current-student only, and minimum years of experience. 6,162 of 8,681 open jobs state at least one.
+- Add work authorization, graduation month, years of experience and clearance to your profile (only you can see them). Each job then shows **You can apply**, **Worth checking** (for example a soft "may not sponsor" line, or a 1 to 2 year experience gap), or **Not eligible**, with the reason and the quoted sentence.
+- **Jobs I can get** filters search to jobs that don't rule you out. The filter runs in SQL over the same rules as the verdict, and a test checks that they agree.
 
 **For job seekers**
 - Search about 8,600 open jobs from 38 companies (Stripe, Airbnb, Databricks, Figma, Coinbase, Palantir and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
@@ -40,6 +49,9 @@ A job portal with real jobs and two kinds of accounts. Job seekers search thousa
 ### Real jobs
 `src/ingest/` pulls every board in `src/ingest/sources.ts`, cleans the HTML, and works out level (`levelFromTitle`), job family, remote, salary (from pay ranges or the text) and skills. It upserts on `(company, source, external_id)` and only writes rows that changed, so a refresh of 8,600 jobs is cheap; jobs that disappear from a board are closed. One failing board never stops the others. The server imports on start when the last run is over 20 hours old, then checks hourly; a GitHub Actions job wakes the free server daily. Run it by hand with `npm run import`.
 
+### Eligibility
+`src/eligibility/extract.ts` splits the posting into sentences and applies rules for each knockout type, with guards against the common false alarms (event "sponsors", employer-sponsored benefits, export licenses, "a plus" or "not required" clearances, "named a best workplace for 5 years"). Each rule keeps its sentence. The result is stored as JSONB on the job, with a flat summary (tags, graduation window, minimum years) for SQL filtering, and versioned so a better extractor re-reads every job on the next start. `src/eligibility/check.ts` turns rules plus a profile into checks (PASS, WARN, FAIL, UNKNOWN) and a verdict, and builds the matching SQL filter. Missing profile fields never guess: they ask the user to fill them in.
+
 ### Search
 `searchJobs(query: "...")` turns the sentence into a typed filter with a free rules parser (titles, levels like "new grad" or "intern", cities and states, remote, salary, skills), and the words left over become full-text keywords. Ranking uses `ts_rank_cd` over a weighted document (title and company first, then team, then description). Most recent sort uses keyset cursors, so pages never skip or repeat rows.
 
@@ -60,7 +72,7 @@ npm run dev            # API on http://localhost:4000/graphql, in-process Postgr
 npm run import         # pull real jobs into the database (needs internet)
 cd web && npm install && npm run dev   # web app on http://localhost:5173
 
-npm test               # 52 API tests (no database install needed)
+npm test               # 88 API tests (no database install needed)
 TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # same tests on a real server
 cd web && npm test     # component tests
 cd web && npm run e2e  # browser test against a running API and web app
@@ -70,8 +82,9 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 
 ## Tests
 
+- **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (8 tests):** search, filters, Easy Apply, external jobs, the board, employer review and role checks.
+- **Web (11 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter and the profile form.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals
@@ -93,6 +106,7 @@ src/schema.ts, resolvers.ts   GraphQL API
 src/loaders.ts                DataLoader batching
 src/ingest/                   job board import (sources, fetch, normalize, save)
 src/search/                   plain-English query parser
+src/eligibility/              knockout rules from postings, verdicts and the eligibility filter
 src/resume.ts                 PDF and text resume reading
 src/db.ts, migrations/        PostgreSQL and PGlite drivers, migrations, demo seed
 src/server.ts, limits.ts      server, file route, depth, cost and rate limits
