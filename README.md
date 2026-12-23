@@ -20,7 +20,7 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 **Will this company sponsor a visa?**
 - A posting rarely says. JobGraph loads the US Department of Labor's public H-1B disclosure data for FY2026 (492,941 certified Labor Condition Applications from 57,839 employers) and links it to each company, including companies that file under another legal name (Instacart files as Maplebear).
 - Every job shows how many H-1B applications its company filed for that kind of role (engineering, data, product and so on), how many were at the entry wage level, and the median offered wage. Each company page shows the full breakdown. Stripe, for example, filed 298, 91 at the entry level.
-- **H-1B sponsors** filters search to companies that filed at least 5 for that kind of role. For entry-level and intern engineering and data jobs, combining it with **Jobs I can get** takes 226 jobs to 70.
+- **H-1B sponsors** filters search to companies that filed at least 5 for that kind of role. 6,004 of 8,681 open jobs pass it, and 219 of the 226 entry-level and intern engineering and data jobs do. So at these companies the blocker is usually not the company's history but a rule in the posting itself, which is why the two checks sit side by side.
 - A Labor Condition Application is the first step of an H-1B, not an approved visa, and the page says so.
 
 ![H-1B record for the job's kind of role](docs/sponsorship.png)
