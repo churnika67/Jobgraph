@@ -2,6 +2,8 @@
 
 A full-stack job application tracker: a GraphQL API (TypeScript, Node.js, GraphQL Yoga, PostgreSQL) and a React web app with a live pipeline board.
 
+**Live demo:** [jobgraph-eight.vercel.app](https://jobgraph-eight.vercel.app) (sign in as `user1@example.com` / `demo-password`). API: `https://jobgraph-api-ait0.onrender.com/graphql`. The free API server sleeps when idle, so the first request can take about a minute.
+
 ![Live pipeline board](docs/board.png)
 
 Job seekers can search jobs in plain English, see how well each job matches their skills, apply, move each application through a hiring pipeline, and get live updates when an application changes. The project focuses on the problems that show up in real GraphQL APIs: N+1 queries, pagination, real-time updates, auth and ownership checks, input validation, abuse limits, and safe error handling.
