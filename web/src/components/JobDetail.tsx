@@ -107,7 +107,7 @@ export function JobDetail({ id, onChange, full }: Props) {
       )}
 
       {job.eligibility ? (
-        <section className={`elig-box ${job.eligibility.verdict.toLowerCase()}`} aria-label="Can you get this job?">
+        <section className={`elig-box v-${job.eligibility.verdict.toLowerCase()}`} aria-label="Can you get this job?">
           <h2>{VERDICT_LABEL[job.eligibility.verdict]}</h2>
           {(!job.eligibility.checks?.length || job.eligibility.verdict === "ELIGIBLE") && <p>{job.eligibility.summary}</p>}
           {job.eligibility.checks && job.eligibility.checks.length > 0 && (
@@ -135,6 +135,20 @@ export function JobDetail({ id, onChange, full }: Props) {
             ))}
           </ul>
           {!me && <p className="small"><Link to="/signup">Create a free account</Link> to see whether these rule you out.</p>}
+        </section>
+      )}
+
+      {!job.easyApply && job.sponsorship?.summary && (
+        <section className="sponsor-box" aria-label="Visa sponsorship history">
+          <h2>Visa sponsorship history</h2>
+          <p>{job.sponsorship.summary}</p>
+          {job.sponsorship.similar.medianWage && job.sponsorship.similar.filings > 0 && (
+            <p className="muted small">Median offered wage on those filings: ${Math.round(job.sponsorship.similar.medianWage / 1000)}K a year.</p>
+          )}
+          <p className="muted small">
+            From certified H-1B Labor Condition Applications (US Department of Labor){job.sponsorship.employerNames?.length ? `, filed as ${job.sponsorship.employerNames.join(" and ")}` : ""}.
+            A filing is the first step of an H-1B, not a guarantee.
+          </p>
         </section>
       )}
 

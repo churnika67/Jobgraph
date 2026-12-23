@@ -1,6 +1,7 @@
 import DataLoader from "dataloader";
 import type { DB } from "./db.js";
 import { extractSkills } from "./ingest/normalize.js";
+import { mergeSponsorship, type Sponsorship } from "./h1b.js";
 
 export type CompanyRow = { id: number; name: string; slug: string; website: string | null; about: string; source: string };
 export type AppRow = { id: number; user_id: number; job_id: number; status: string; kind: string; notes: string; applied_at: string; updated_at: string };
@@ -60,6 +61,15 @@ export function createLoaders(db: DB, userId: number | null = null, opts: { batc
          WHERE j.id = ANY(?::int[]) GROUP BY j.id`, ids(keys));
       const m = new Map(rows.map((r) => [r.id, r.n]));
       return keys.map((id) => m.get(id) ?? 0);
+    }, o),
+    // H-1B filings by company, summed over the legal names it files under.
+    sponsorship: new DataLoader<number, Sponsorship>(async (keys) => {
+      const rows = await db.all<{ id: number; name: string; filings: number; entry: number; titles: string[]; families: any }>(
+        `SELECT c.id, h.name, h.filings, h.entry, h.titles, h.families FROM companies c JOIN h1b_employers h ON h.key = ANY(c.h1b_keys)
+         WHERE c.id = ANY(?::int[])`, ids(keys));
+      const by = new Map<number, typeof rows>();
+      for (const r of rows) by.set(r.id, [...(by.get(r.id) ?? []), r]);
+      return keys.map((id) => mergeSponsorship(by.get(id) ?? []));
     }, o),
     applicationCount: new DataLoader<number, number>(async (keys) => {
       const rows = await db.all<{ job_id: number; n: number }>(

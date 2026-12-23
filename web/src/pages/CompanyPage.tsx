@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Company, JobSummary, Q, gql } from "../api";
+import { CATEGORY_LABEL, Company, CompanySponsorship, JobSummary, Q, gql } from "../api";
 import { useSession } from "../auth";
 import { CompanyLogo } from "../components/CompanyLogo";
 import { JobCard } from "../components/JobCard";
 
-type Data = Company & { jobs: { totalCount: number; pageInfo: { endCursor: string | null; hasNextPage: boolean }; edges: { node: JobSummary }[] } };
+type Data = Company & { sponsorship: CompanySponsorship; jobs: { totalCount: number; pageInfo: { endCursor: string | null; hasNextPage: boolean }; edges: { node: JobSummary }[] } };
 
 export function CompanyPage() {
   const { slug } = useParams();
@@ -36,11 +36,37 @@ export function CompanyPage() {
         </div>
       </div>
       {company.about && <div className="card"><h2>About</h2><p className="pre">{company.about}</p></div>}
+      {company.source !== "employer" && <SponsorshipCard name={company.name} s={company.sponsorship} />}
       <div className="card">
         <h2>Open jobs</h2>
         <ul className="job-list">{jobs.map((j) => <JobCard key={j.id} job={j} onSelect={() => nav(`/jobs/${j.id}`)} />)}</ul>
         {company.jobs.pageInfo.hasNextPage && <button className="btn ghost wide" onClick={() => load(company.jobs.pageInfo.endCursor)}>Show more</button>}
       </div>
     </div>
+  );
+}
+
+function SponsorshipCard({ name, s }: { name: string; s: CompanySponsorship }) {
+  const fy = `FY${s.fiscalYear} (Oct ${s.fiscalYear - 1} to Sep ${s.fiscalYear})`;
+  return (
+    <section className="card" aria-label="Visa sponsorship history">
+      <h2>Visa sponsorship history</h2>
+      {s.filings === 0 ? <p>No certified H-1B applications found for {name} in {fy}. It may file under another legal name, or not sponsor.</p> : (
+        <>
+          <p>{name} filed <b>{s.filings.toLocaleString("en-US")}</b> certified H-1B applications in {fy}, <b>{s.entryLevel.toLocaleString("en-US")}</b> at the entry wage level.
+            Most common titles: {s.topTitles.join(", ")}.</p>
+          <table className="sponsor-table">
+            <thead><tr><th>Job family</th><th className="num">Filings</th><th className="num">Entry level</th><th className="num">Median wage</th></tr></thead>
+            <tbody>
+              {s.families.map((f) => (
+                <tr key={f.category}><td>{CATEGORY_LABEL[f.category]}</td><td className="num">{f.filings.toLocaleString("en-US")}</td><td className="num">{f.entryLevel}</td>
+                  <td className="num">{f.medianWage ? `$${Math.round(f.medianWage / 1000)}K` : "-"}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <p className="muted small">Certified H-1B Labor Condition Applications from the US Department of Labor{s.employerNames.length ? `, filed as ${s.employerNames.join(" and ")}` : ""}. A filing is the first step of an H-1B, not a guarantee.</p>
+    </section>
   );
 }

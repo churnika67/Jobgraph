@@ -1,6 +1,7 @@
 import { GraphQLError } from "graphql";
 import { checkEligibility, eligibleSql, monthLabel, type Profile, type WorkAuthorization } from "./eligibility/check.js";
 import { FRESH_SQL, freshness } from "./eligibility/freshness.js";
+import { SPONSORS_SQL, h1bKey, type Family, type Sponsorship } from "./h1b.js";
 import { extractRequirements, type Requirement, type Requirements } from "./eligibility/extract.js";
 import { z } from "zod";
 import * as he from "he";
@@ -31,7 +32,7 @@ const JOB_COLS = `jobs.id, jobs.company_id, jobs.title, jobs.location, jobs.remo
 type JobRow = {
   id: number; company_id: number; title: string; location: string; remote: boolean; salary_min: number | null; salary_max: number | null;
   posted_at: string; source: string; apply_url: string | null; department: string; level: Level; employment_type: string;
-  status: string; posted_by: number | null; rank?: number; requirements: Requirements | null;
+  status: string; posted_by: number | null; rank?: number; requirements: Requirements | null; category: string;
   last_seen_at: string | Date | null; reopened: number;
 };
 type UserRow = {
@@ -116,6 +117,7 @@ const filterSchema = z
     postedWithinDays: z.number().int().min(1).max(365).nullish(),
     eligibleOnly: z.boolean().nullish(),
     hideStale: z.boolean().nullish(),
+    sponsorsH1b: z.boolean().nullish(),
   })
   .nullish();
 
@@ -150,6 +152,7 @@ function buildWhere(f: NonNullable<z.infer<typeof filterSchema>>, base: Where): 
   if (f.company) { where.push("jobs.company_id = (SELECT id FROM companies WHERE slug = ?)"); params.push(f.company); }
   if (f.easyApplyOnly) where.push("jobs.source = 'employer'");
   if (f.hideStale) where.push(FRESH_SQL);
+  if (f.sponsorsH1b) where.push(SPONSORS_SQL);
   if (f.postedWithinDays) { where.push("jobs.posted_at >= CURRENT_DATE - ?::int"); params.push(f.postedWithinDays); }
   return { where, params };
 }
@@ -246,6 +249,20 @@ function requirementLabel(r: Requirement): string {
     case "ENROLLED": return "Current students only";
     case "MIN_YEARS": return `${r.years}+ years of experience`;
   }
+}
+
+const FAMILY_WORDS: Record<string, string> = {
+  ENGINEERING: "engineering", DATA_AI: "data and AI", PRODUCT: "product and program", DESIGN: "design",
+  SALES_MARKETING: "sales and marketing", OPERATIONS: "operations and finance", OTHER: "other",
+};
+/** One plain sentence about a company's sponsorship record for this kind of role. */
+function sponsorshipSummary(s: Sponsorship, similar: Family, category: string): string {
+  const fy = `in FY${s.fiscalYear} (Oct ${s.fiscalYear - 1} to Sep ${s.fiscalYear})`;
+  if (!s.filings) return `No H-1B filings found for this company ${fy}. It may file under another name, or not sponsor.`;
+  const fam = FAMILY_WORDS[category] ?? "similar";
+  if (!similar.filings) return `Filed ${s.filings.toLocaleString("en-US")} H-1B applications ${fy}, but none for ${fam} roles.`;
+  const entry = similar.entryLevel ? `, ${similar.entryLevel.toLocaleString("en-US")} at the entry wage level` : ", none at the entry wage level";
+  return `Filed ${similar.filings.toLocaleString("en-US")} H-1B applications for ${fam} roles ${fy}${entry}.`;
 }
 
 // ---- Input validation ------------------------------------------------------------------------------
@@ -413,7 +430,7 @@ export const resolvers = {
             let slug = slugify(i.companyName);
             if (await t.get("SELECT 1 FROM companies WHERE slug = ?", [slug])) slug = `${slug}-${Date.now().toString(36)}`;
             companyId = (await t.get<{ id: number }>(
-              "INSERT INTO companies (name, slug, source) VALUES (?, ?, 'employer') RETURNING id", [i.companyName, slug]))!.id;
+              "INSERT INTO companies (name, slug, source, h1b_keys) VALUES (?, ?, 'employer', ?) RETURNING id", [i.companyName, slug, [h1bKey(i.companyName!)]]))!.id;
           }
         }
         const user = (await t.get<UserRow>(
@@ -630,6 +647,7 @@ export const resolvers = {
   },
 
   Company: {
+    sponsorship: (c: { id: number }, _: unknown, ctx: Context) => ctx.loaders.sponsorship.load(c.id),
     openJobs: (c: { id: number }, _: unknown, ctx: Context) => ctx.loaders.openJobs.load(c.id),
     jobs: (c: { id: number }, args: { first: number; after?: string | null }, ctx: Context) =>
       pageJobs(ctx.db, { where: ["jobs.status = 'OPEN'", "jobs.company_id = ?"], params: [c.id] }, "NEWEST", null, args.first, args.after),
@@ -663,6 +681,11 @@ export const resolvers = {
       if (ctx.userId == null) return [];
       const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
       return needed.filter((s) => !mine.has(s));
+    },
+    sponsorship: async (j: JobRow, _: unknown, ctx: Context) => {
+      const s = await ctx.loaders.sponsorship.load(j.company_id);
+      const similar = s.families.find((f) => f.category === j.category) ?? { category: j.category, filings: 0, entryLevel: 0, medianWage: null };
+      return { ...s, similar, summary: sponsorshipSummary(s, similar, j.category) };
     },
     freshness: async (j: JobRow, _: unknown, ctx: Context) =>
       freshness(j, j.requirements?.evergreen ?? null, j.source === "employer" ? 0 : await ctx.loaders.reposts.load(j.id)),

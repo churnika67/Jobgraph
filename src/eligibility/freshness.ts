@@ -33,9 +33,9 @@ export function freshness(job: { posted_at: string; last_seen_at: string | Date 
   if (daysOpen > STALE_DAYS) return { ...base, level: "STALE", label: `Open ${span(daysOpen)}`,
     detail: `Long-open postings are often filled, on hold or always-open pipeline roles. Worth asking a recruiter before spending time on it.${repostNote}` };
   if (daysOpen > LONG_OPEN_DAYS || back) return { ...base, level: "LONG_OPEN", label: back ? "Reposted" : `Open ${months(daysOpen)} months`,
-    detail: `Up for ${daysOpen} days.${repostNote}`.trim() };
+    detail: repostNote.trim() };
   if (daysOpen <= 7) return { ...base, level: "NEW", label: daysOpen === 0 ? "Posted today" : "New this week", detail: `Posted ${daysOpen === 0 ? "today" : `${daysOpen} days ago`}. Early applicants get read first.` };
-  return { ...base, level: "ACTIVE", label: `Open ${daysOpen} days`, detail: `Up for ${daysOpen} days.` };
+  return { ...base, level: "ACTIVE", label: `Open ${daysOpen} days`, detail: "" };
 }
 
 /** SQL for the "hide stale" filter, matching `freshness`: not a talent pool, and up for at most STALE_DAYS. */

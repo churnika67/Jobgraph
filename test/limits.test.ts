@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { parse } from "graphql";
 import { setup, code, NESTED_JOBS } from "./helpers.js";
@@ -79,6 +80,8 @@ describe("migrations", () => {
     const { db } = await setup();
     expect(await migrate(db)).toEqual([]);
     const rows = await db.all<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
-    expect(rows.map((r) => r.version)).toEqual(["001_init.sql", "002_real_portal.sql", "003_job_category.sql", "004_eligibility.sql", "005_freshness.sql"]);
+    const files = readdirSync(new URL("../migrations", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
+    expect(files.length).toBeGreaterThanOrEqual(6);
+    expect(rows.map((r) => r.version)).toEqual(files);
   });
 });

@@ -3,6 +3,7 @@ import { BOARDS, type Board } from "./sources.js";
 import { fetchGreenhouse, fetchLever, type Fetch } from "./boards.js";
 import type { NormalizedJob } from "./normalize.js";
 import { fillRequirements } from "../eligibility/fill.js";
+import { h1bKey } from "../h1b.js";
 
 export type ImportResult = { boards: number; seen: number; inserted: number; updated: number; closed: number; errors: string[] };
 
@@ -12,11 +13,11 @@ const BATCH = 100;
 async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJob[]) {
   return db.tx(async (t) => {
     const company = (await t.get<{ id: number }>(
-      `INSERT INTO companies (name, slug, source, board_token, website, about) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, website = EXCLUDED.website,
+      `INSERT INTO companies (name, slug, source, board_token, website, about, h1b_keys) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, website = EXCLUDED.website, h1b_keys = EXCLUDED.h1b_keys,
          about = CASE WHEN EXCLUDED.about <> '' THEN EXCLUDED.about ELSE companies.about END
        RETURNING id`,
-      [board.name, board.token, board.source, board.token, board.website, about],
+      [board.name, board.token, board.source, board.token, board.website, about, board.h1b ?? [h1bKey(board.name)]],
     ))!;
     let inserted = 0;
     let updated = 0;

@@ -3,6 +3,7 @@ import { openDb, seed } from "./db.js";
 import { buildServer } from "./server.js";
 import { importDue, importJobs } from "./ingest/run.js";
 import { fillRequirements } from "./eligibility/fill.js";
+import { linkCompanies, loadH1b } from "./h1b.js";
 
 if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
   console.error("JWT_SECRET must be set in production.");
@@ -20,6 +21,10 @@ if (n === 0 && process.env.SEED !== "0") {
 
 // Jobs read by an older version of the rules reader are read again.
 await fillRequirements(db);
+// Public H-1B filing data, loaded once per data year.
+const h1b = await loadH1b(db);
+if (h1b) console.log(`Loaded H-1B data for ${h1b} employers.`);
+await linkCompanies(db);
 
 // Real jobs: import from the company boards when the last import is more than 20 hours old.
 // Checked at start-up and every hour while the server is awake. IMPORT=0 turns it off.

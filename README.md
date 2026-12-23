@@ -17,6 +17,14 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 - Add work authorization, graduation month, years of experience and clearance to your profile (only you can see them). Each job then shows **You can apply**, **Worth checking** (for example a soft "may not sponsor" line, or a 1 to 2 year experience gap), or **Not eligible**, with the reason and the quoted sentence.
 - **Jobs I can get** filters search to jobs that don't rule you out. The filter runs in SQL over the same rules as the verdict, and a test checks that they agree.
 
+**Will this company sponsor a visa?**
+- A posting rarely says. JobGraph loads the US Department of Labor's public H-1B disclosure data for FY2026 (492,941 certified Labor Condition Applications from 57,839 employers) and links it to each company, including companies that file under another legal name (Instacart files as Maplebear).
+- Every job shows how many H-1B applications its company filed for that kind of role (engineering, data, product and so on), how many were at the entry wage level, and the median offered wage. Each company page shows the full breakdown. Stripe, for example, filed 298, 91 at the entry level.
+- **H-1B sponsors** filters search to companies that filed at least 5 for that kind of role. For entry-level and intern engineering and data jobs, combining it with **Jobs I can get** takes 226 jobs to 70.
+- A Labor Condition Application is the first step of an H-1B, not an approved visa, and the page says so.
+
+![H-1B record for the job's kind of role](docs/sponsorship.png)
+
 **Is this job real?**
 - JobGraph checks every company board daily, so it knows things a copied listing can't: how long a job has really been up, whether it was taken down and posted again, and that it is still on the company's own site (jobs that disappear are closed within a day).
 - 1,499 of 8,681 open jobs have been up for more than 6 months, including new grad roles open for years. Those are flagged, talent-pool postings ("Join our talent community", "Evergreen") are labeled, and **Hide stale** removes both.
@@ -56,6 +64,9 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 ### Eligibility
 `src/eligibility/extract.ts` splits the posting into sentences and applies rules for each knockout type, with guards against the common false alarms (event "sponsors", employer-sponsored benefits, export licenses, "a plus" or "not required" clearances, "named a best workplace for 5 years"). Each rule keeps its sentence. The result is stored as JSONB on the job, with a flat summary (tags, graduation window, minimum years) for SQL filtering, and versioned so a better extractor re-reads every job on the next start. `src/eligibility/check.ts` turns rules plus a profile into checks (PASS, WARN, FAIL, UNKNOWN) and a verdict, and builds the matching SQL filter. Missing profile fields never guess: they ask the user to fill them in.
 
+### Visa sponsorship
+`scripts/h1b/build.py` reads the DOL LCA disclosure files (`LCA_Disclosure_Data_FY2026_Q1..Q4.xlsx` from dol.gov), keeps certified H-1B cases, normalizes employer names (drops Inc, LLC, punctuation), maps SOC titles to job families and annualizes wages. The result is a 2.4 MB gzipped JSON lines file in `data/`, loaded once into `h1b_employers` by `src/h1b.ts`. Companies link to one or more employer keys (aliases live in `sources.ts`), a DataLoader merges them per request, and the filter is a single SQL sum over the job's family. The "positions" column is ignored because some filings report thousands of positions.
+
 ### Search
 `searchJobs(query: "...")` turns the sentence into a typed filter with a free rules parser (titles, levels like "new grad" or "intern", cities and states, remote, salary, skills), and the words left over become full-text keywords. Ranking uses `ts_rank_cd` over a weighted document (title and company first, then team, then description). Most recent sort uses keyset cursors, so pages never skip or repeat rows.
 
@@ -76,7 +87,7 @@ npm run dev            # API on http://localhost:4000/graphql, in-process Postgr
 npm run import         # pull real jobs into the database (needs internet)
 cd web && npm install && npm run dev   # web app on http://localhost:5173
 
-npm test               # 92 API tests (no database install needed)
+npm test               # 95 API tests (no database install needed)
 TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # same tests on a real server
 cd web && npm test     # component tests
 cd web && npm run e2e  # browser test against a running API and web app
@@ -86,10 +97,11 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 
 ## Tests
 
+- **Visa sponsorship (3 tests):** employer-name normalization, merging legal entities, and API tests for the per-job record, the company breakdown and the sponsors filter.
 - **Freshness (4 tests):** age grading, reposts (same id reopened, or a new id for a closed role), talent-pool wording and the stale filter.
 - **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (13 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings and the stale filter.
+- **Web (14 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box and the sponsors filter.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals

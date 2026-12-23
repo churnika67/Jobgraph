@@ -9,6 +9,7 @@ const summary = {
   id: "7", title: "Data Engineer", location: "New York, NY", remote: false, level: "MID", category: "DATA_AI",
   salaryMin: 120000, salaryMax: 150000, postedAt: new Date().toISOString(), easyApply: true, saved: false, matchScore: 0.5,
   company, myApplication: null, requirements: [], eligibility: null, freshness: { level: "ACTIVE", label: "Open 20 days", detail: "Up for 20 days.", daysOpen: 20, lastCheckedAt: null, reposts: 0, quote: null },
+  sponsorship: { similar: { category: "DATA_AI", filings: 0, entryLevel: 0, medianWage: null } },
 };
 const job = { ...summary, department: "Data", employmentType: "Full-time", applyUrl: null, description: "<p>Build pipelines.</p>",
   skills: ["Python", "SQL"], missingSkills: ["SQL"], applicationCount: 0, status: "OPEN" };
@@ -167,6 +168,24 @@ describe("is this job real?", () => {
     await screen.findByText(/2 results/);
     await userEvent.click(screen.getByRole("button", { name: "Hide stale" }));
     await waitFor(() => expect(calls.filter((c) => c.query.includes("searchJobs")).at(-1)!.variables.filter).toMatchObject({ hideStale: true }));
+  });
+});
+
+describe("visa sponsorship", () => {
+  it("shows the company's H-1B record for this kind of role, and can filter to sponsors", async () => {
+    const sponsored = { ...external, sponsorship: { fiscalYear: 2026, filings: 120, entryLevel: 20, employerNames: ["Globex Corporation"],
+      summary: "Filed 85 H-1B applications for engineering roles in FY2026 (Oct 2025 to Sep 2026), 12 at the entry wage level.",
+      similar: { category: "ENGINEERING", filings: 85, entryLevel: 12, medianWage: 165000 } } };
+    const calls = mockApi(null, { "job(id": { job: sponsored } });
+    renderAt("/jobs/8");
+    const box = await screen.findByRole("region", { name: "Visa sponsorship history" });
+    expect(within(box).getByText(/Filed 85 H-1B applications for engineering roles/)).toBeInTheDocument();
+    expect(within(box).getByText(/\$165K a year/)).toBeInTheDocument();
+    cleanup();
+    renderAt("/?q=engineer");
+    await screen.findByText(/2 results/);
+    await userEvent.click(screen.getByRole("button", { name: "H-1B sponsors" }));
+    await waitFor(() => expect(calls.filter((c) => c.query.includes("searchJobs")).at(-1)!.variables.filter).toMatchObject({ sponsorsH1b: true }));
   });
 });
 

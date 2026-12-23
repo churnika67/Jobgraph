@@ -12,12 +12,15 @@ export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: b
           <span>{job.company.name}</span>
           <span className="muted">{job.location}{job.remote && !/remote/i.test(job.location) ? " (Remote)" : ""}</span>
           {job.eligibility ? (
-            <span className={`verdict ${job.eligibility.verdict.toLowerCase()}`} title={job.eligibility.summary}>
+            <span className={`verdict v-${job.eligibility.verdict.toLowerCase()}`} title={job.eligibility.summary}>
               {VERDICT_LABEL[job.eligibility.verdict]}{job.eligibility.verdict === "NOT_ELIGIBLE" || job.eligibility.verdict === "CHECK" ? `: ${short(job.eligibility.summary)}` : ""}
             </span>
           ) : job.requirements[0] && <span className="verdict rule">{job.requirements.slice(0, 2).map((r) => r.label).join(" · ")}</span>}
           <div className="meta">
             {pay && <span className="pill">{pay}</span>}
+            {job.sponsorship && job.sponsorship.similar.filings >= 5 && !job.easyApply && (
+              <span className="pill sponsor" title={`${job.sponsorship.similar.filings} H-1B applications for similar roles last year`}>H-1B sponsor</span>
+            )}
             <span className="pill">{LEVEL_LABEL[job.level]}</span>
             {job.matchScore != null && <span className={`pill match ${job.matchScore >= 0.6 ? "high" : ""}`}>{Math.round(job.matchScore * 100)}% skills match</span>}
           </div>

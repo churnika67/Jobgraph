@@ -187,19 +187,19 @@ label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weig
 
 /* Eligibility */
 .verdict { display: inline-block; width: fit-content; font-size: 12.5px; font-weight: 600; border-radius: 4px; padding: 1px 8px; margin-top: 4px; }
-.verdict.eligible { background: var(--good-soft); color: var(--good); }
-.verdict.check { background: #fff4d6; color: #8a5a00; }
-.verdict.not_eligible { background: #fdecea; color: var(--bad); }
-.verdict.needs_profile, .verdict.rule { background: var(--soft); color: #38434f; }
+.verdict.v-eligible { background: var(--good-soft); color: var(--good); }
+.verdict.v-check { background: #fff4d6; color: #8a5a00; }
+.verdict.v-not_eligible { background: #fdecea; color: var(--bad); }
+.verdict.v-needs_profile, .verdict.rule { background: var(--soft); color: #38434f; }
 .chip.elig { border-color: var(--good); color: var(--good); }
 .chip.elig.on { color: #fff; }
 .elig-box { border-radius: 10px; padding: 14px 16px; border: 1px solid var(--line); background: #fff; }
-.elig-box.eligible { background: var(--good-soft); border-color: #b7e1c4; }
-.elig-box.check { background: #fffaeb; border-color: #f5d48a; }
-.elig-box.not_eligible { background: #fef3f2; border-color: #f4c7c3; }
-.elig-box.not_eligible h2 { color: var(--bad); }
-.elig-box.eligible h2 { color: var(--good); }
-.elig-box.check h2 { color: #8a5a00; }
+.elig-box.v-eligible { background: var(--good-soft); border-color: #b7e1c4; }
+.elig-box.v-check { background: #fffaeb; border-color: #f5d48a; }
+.elig-box.v-not_eligible { background: #fef3f2; border-color: #f4c7c3; }
+.elig-box.v-not_eligible h2 { color: var(--bad); }
+.elig-box.v-eligible h2 { color: var(--good); }
+.elig-box.v-check h2 { color: #8a5a00; }
 .checks { list-style: none; padding: 0; margin: 10px 0 6px; display: grid; gap: 10px; }
 .checks li { display: flex; gap: 10px; align-items: flex-start; }
 .checks p { margin: 0; }
@@ -217,3 +217,10 @@ blockquote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid #c9ced3;
 .fresh-line.new { background: var(--good-soft); }
 .fresh-line.stale, .fresh-line.evergreen { background: #fef3f2; }
 .fresh-line.long_open { background: #fffaeb; }
+
+/* Sponsorship */
+.pill.sponsor { background: #eef0ff; color: #3b45b5; }
+.sponsor-box { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.sponsor-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.sponsor-table th, .sponsor-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.sponsor-table td.num, .sponsor-table th.num { text-align: right; font-variant-numeric: tabular-nums; }

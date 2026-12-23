@@ -93,6 +93,30 @@ export const typeDefs = /* GraphQL */ `
     source: String!
     openJobs: Int!
     jobs(first: Int = 10, after: String): JobConnection!
+    "H-1B labor applications this company filed, from public Department of Labor data."
+    sponsorship: Sponsorship!
+  }
+
+  "From certified H-1B Labor Condition Applications, the first step of an H-1B petition."
+  type Sponsorship {
+    fiscalYear: Int!
+    filings: Int!
+    "Filings at prevailing wage level I, the entry level."
+    entryLevel: Int!
+    topTitles: [String!]!
+    "The legal names the filings were made under."
+    employerNames: [String!]!
+    families: [FamilySponsorship!]!
+  }
+  type FamilySponsorship { category: Category!, filings: Int!, entryLevel: Int!, medianWage: Int }
+  type JobSponsorship {
+    fiscalYear: Int!
+    filings: Int!
+    entryLevel: Int!
+    employerNames: [String!]!
+    "Filings for roles in the same job family as this job."
+    similar: FamilySponsorship!
+    summary: String!
   }
 
   type Job {
@@ -128,6 +152,8 @@ export const typeDefs = /* GraphQL */ `
     requirements: [Requirement!]!
     "Is this job real and current? Based on how long it has been up, talent-pool wording and reposts."
     freshness: Freshness!
+    "The company's H-1B record for this kind of role."
+    sponsorship: JobSponsorship!
     "Whether the signed-in job seeker can get this job, checked against their profile. Null when signed out."
     eligibility: Eligibility
   }
@@ -189,6 +215,8 @@ export const typeDefs = /* GraphQL */ `
     eligibleOnly: Boolean
     "Hide talent pools and jobs that have been up for more than 6 months."
     hideStale: Boolean
+    "Only companies that filed at least 5 H-1B applications for this job's family last fiscal year."
+    sponsorsH1b: Boolean
   }
 
   type ParsedFilter {
