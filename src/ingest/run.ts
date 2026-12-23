@@ -32,7 +32,8 @@ async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJo
            employment_type = EXCLUDED.employment_type, level = EXCLUDED.level, category = EXCLUDED.category, salary_min = EXCLUDED.salary_min,
            salary_max = EXCLUDED.salary_max, apply_url = EXCLUDED.apply_url, description_html = EXCLUDED.description_html,
            description_text = EXCLUDED.description_text, status = 'OPEN', last_seen_at = now(), updated_at = now(),
-           requirements = CASE WHEN jobs.description_text = EXCLUDED.description_text THEN jobs.requirements END
+           requirements = CASE WHEN jobs.description_text = EXCLUDED.description_text AND jobs.title = EXCLUDED.title THEN jobs.requirements END,
+           reopened = jobs.reopened + CASE WHEN jobs.status = 'CLOSED' THEN 1 ELSE 0 END
          -- Rows that have not changed are left alone, so a daily refresh doesn't rewrite every job.
          WHERE jobs.status <> 'OPEN' OR jobs.title <> EXCLUDED.title OR jobs.company_name <> EXCLUDED.company_name OR jobs.location <> EXCLUDED.location
             OR jobs.description_text <> EXCLUDED.description_text OR jobs.apply_url IS DISTINCT FROM EXCLUDED.apply_url

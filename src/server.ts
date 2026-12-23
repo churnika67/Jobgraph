@@ -86,6 +86,8 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
         const e = error as { extensions?: { code?: string }; originalError?: { extensions?: { code?: string } } };
         const code = e.extensions?.code ?? e.originalError?.extensions?.code;
         if (code && PUBLIC_CODES.has(code)) return error as Error;
+        // Unexpected: keep the details in the server log, never in the response.
+        console.error("Unexpected error:", (error as { originalError?: unknown }).originalError ?? error);
         return new GraphQLError(message, { extensions: { code: "INTERNAL_SERVER_ERROR" } });
       },
     },

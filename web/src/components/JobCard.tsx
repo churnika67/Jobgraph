@@ -25,6 +25,9 @@ export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: b
             {job.myApplication ? <b className="applied">{job.myApplication.kind === "TRACKED" ? "Tracking" : "Applied"} · {STATUS_LABEL[job.myApplication.status]}</b> : ago(job.postedAt)}
             {job.easyApply && <span className="easy"> · Easy Apply</span>}
             {job.saved && " · Saved"}
+            {job.freshness && job.freshness.level !== "ACTIVE" && !job.easyApply && (
+              <span className={`fresh ${job.freshness.level.toLowerCase()}`}> · {job.freshness.label}</span>
+            )}
           </span>
         </div>
       </button>

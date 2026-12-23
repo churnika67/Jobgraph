@@ -1,5 +1,6 @@
 import { GraphQLError } from "graphql";
 import { checkEligibility, eligibleSql, monthLabel, type Profile, type WorkAuthorization } from "./eligibility/check.js";
+import { FRESH_SQL, freshness } from "./eligibility/freshness.js";
 import { extractRequirements, type Requirement, type Requirements } from "./eligibility/extract.js";
 import { z } from "zod";
 import * as he from "he";
@@ -24,12 +25,14 @@ export type Context = {
 
 /** Job columns for lists. The description and search vector are large, so they are loaded only when asked for. */
 const JOB_COLS = `jobs.id, jobs.company_id, jobs.title, jobs.location, jobs.remote, jobs.salary_min, jobs.salary_max, jobs.posted_at,
-  jobs.source, jobs.apply_url, jobs.department, jobs.level, jobs.category, jobs.employment_type, jobs.status, jobs.posted_by, jobs.requirements`;
+  jobs.source, jobs.apply_url, jobs.department, jobs.level, jobs.category, jobs.employment_type, jobs.status, jobs.posted_by, jobs.requirements,
+  jobs.last_seen_at, jobs.reopened`;
 
 type JobRow = {
   id: number; company_id: number; title: string; location: string; remote: boolean; salary_min: number | null; salary_max: number | null;
   posted_at: string; source: string; apply_url: string | null; department: string; level: Level; employment_type: string;
   status: string; posted_by: number | null; rank?: number; requirements: Requirements | null;
+  last_seen_at: string | Date | null; reopened: number;
 };
 type UserRow = {
   id: number; name: string; email: string; password_hash: string; skills: string; role: "CANDIDATE" | "EMPLOYER";
@@ -112,6 +115,7 @@ const filterSchema = z
     easyApplyOnly: z.boolean().nullish(),
     postedWithinDays: z.number().int().min(1).max(365).nullish(),
     eligibleOnly: z.boolean().nullish(),
+    hideStale: z.boolean().nullish(),
   })
   .nullish();
 
@@ -145,6 +149,7 @@ function buildWhere(f: NonNullable<z.infer<typeof filterSchema>>, base: Where): 
   if (f.categories?.length) { where.push("jobs.category = ANY(?::text[])"); params.push(f.categories); }
   if (f.company) { where.push("jobs.company_id = (SELECT id FROM companies WHERE slug = ?)"); params.push(f.company); }
   if (f.easyApplyOnly) where.push("jobs.source = 'employer'");
+  if (f.hideStale) where.push(FRESH_SQL);
   if (f.postedWithinDays) { where.push("jobs.posted_at >= CURRENT_DATE - ?::int"); params.push(f.postedWithinDays); }
   return { where, params };
 }
@@ -561,7 +566,7 @@ export const resolvers = {
              posted_at, source, description_html, description_text, posted_by, category, requirements)
            VALUES (?, (SELECT name FROM companies WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, 'employer', ?, ?, ?, ?, ?::jsonb) RETURNING ${JOB_COLS.replace(/jobs\./g, "")}`,
           [me.company_id, me.company_id, j.title, j.location, j.remote, j.level ?? levelFromTitle(j.title), j.employmentType, j.department,
-            j.salaryMin ?? null, j.salaryMax ?? null, html, j.description, me.id, categoryOf(j.title, j.department), JSON.stringify(extractRequirements(j.description))],
+            j.salaryMin ?? null, j.salaryMax ?? null, html, j.description, me.id, categoryOf(j.title, j.department), JSON.stringify(extractRequirements(j.description, j.title))],
         ))!;
         const skills = extractSkills(j.title, j.description);
         if (skills.length)
@@ -659,6 +664,8 @@ export const resolvers = {
       const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
       return needed.filter((s) => !mine.has(s));
     },
+    freshness: async (j: JobRow, _: unknown, ctx: Context) =>
+      freshness(j, j.requirements?.evergreen ?? null, j.source === "employer" ? 0 : await ctx.loaders.reposts.load(j.id)),
     requirements: (j: JobRow) => (j.requirements?.items ?? []).map((r) => ({ kind: r.kind, label: requirementLabel(r), quote: r.quote })),
     eligibility: async (j: JobRow, _: unknown, ctx: Context) => {
       if (ctx.userId == null) return null;

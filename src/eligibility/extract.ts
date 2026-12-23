@@ -3,7 +3,9 @@
  * graduation windows, enrollment and minimum years of experience. Each rule keeps the sentence it
  * came from, so the app can quote it word for word.
  */
-export const EXTRACTOR_VERSION = 4;
+import { evergreenQuote } from "./freshness.js";
+
+export const EXTRACTOR_VERSION = 5;
 
 export type Requirement =
   | { kind: "NO_SPONSORSHIP"; strength: "HARD" | "SOFT"; quote: string }
@@ -26,6 +28,8 @@ export type Requirements = {
   gradFrom: string | null;
   gradTo: string | null;
   minYears: number | null;
+  /** The sentence (or title) saying the posting is a talent pool rather than an opening. */
+  evergreen: string | null;
 };
 export type Tag = "NO_SPONSOR" | "NO_SPONSOR_FUTURE" | "MAY_NOT_SPONSOR" | "US_CITIZEN" | "US_PERSON" | "CLEARANCE_ACTIVE" | "CLEARANCE_US" | "ENROLLED";
 
@@ -159,11 +163,12 @@ function minYears(s: string): Requirement | null {
   return { kind: "MIN_YEARS", years, quote: quote(s, /years?/i) };
 }
 
-export function extractRequirements(text: string): Requirements {
+export function extractRequirements(text: string, title = ""): Requirements {
+  const all = sentences(text);
   const items: Requirement[] = [];
   const seen = new Set<string>();
   let years: Requirement | null = null;
-  for (const s of sentences(text)) {
+  for (const s of all) {
     for (const r of [sponsorship(s), citizenship(s), clearance(s), gradWindow(s), enrolled(s)]) {
       if (!r) continue;
       const key = r.kind + ("strength" in r ? r.strength : "");
@@ -201,5 +206,5 @@ export function extractRequirements(text: string): Requirements {
     if (r.kind === "GRAD_WINDOW") ({ from: gradFrom, to: gradTo } = r);
     if (r.kind === "MIN_YEARS") min = r.years;
   }
-  return { v: EXTRACTOR_VERSION, items: kept, tags: [...tags], gradFrom, gradTo, minYears: min };
+  return { v: EXTRACTOR_VERSION, items: kept, tags: [...tags], gradFrom, gradTo, minYears: min, evergreen: evergreenQuote(title, all) };
 }

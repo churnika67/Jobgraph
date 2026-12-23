@@ -208,3 +208,12 @@ label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weig
 .checks .warn .icon-dot { background: #e0a100; color: #fff; }
 .checks .fail .icon-dot { background: var(--bad); color: #fff; }
 blockquote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid #c9ced3; color: var(--muted); font-size: 13px; font-style: italic; background: rgba(255,255,255,.6); }
+
+/* Freshness */
+.fresh.new { color: var(--good); font-weight: 600; }
+.fresh.stale, .fresh.evergreen { color: var(--bad); font-weight: 600; }
+.fresh.long_open { color: #8a5a00; font-weight: 600; }
+.fresh-line { font-size: 14px; border-radius: 8px; padding: 10px 12px; background: var(--soft); margin: 12px 0; }
+.fresh-line.new { background: var(--good-soft); }
+.fresh-line.stale, .fresh-line.evergreen { background: #fef3f2; }
+.fresh-line.long_open { background: #fffaeb; }

@@ -8,7 +8,7 @@ const company = { id: "1", name: "Northwind Labs", slug: "northwind-labs", websi
 const summary = {
   id: "7", title: "Data Engineer", location: "New York, NY", remote: false, level: "MID", category: "DATA_AI",
   salaryMin: 120000, salaryMax: 150000, postedAt: new Date().toISOString(), easyApply: true, saved: false, matchScore: 0.5,
-  company, myApplication: null, requirements: [], eligibility: null,
+  company, myApplication: null, requirements: [], eligibility: null, freshness: { level: "ACTIVE", label: "Open 20 days", detail: "Up for 20 days.", daysOpen: 20, lastCheckedAt: null, reposts: 0, quote: null },
 };
 const job = { ...summary, department: "Data", employmentType: "Full-time", applyUrl: null, description: "<p>Build pipelines.</p>",
   skills: ["Python", "SQL"], missingSkills: ["SQL"], applicationCount: 0, status: "OPEN" };
@@ -148,6 +148,25 @@ describe("can I get this job?", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.find((c) => c.query.includes("updateProfile"))!.variables.input)
       .toEqual({ workAuthorization: "US_CITIZEN", graduation: "2026-12", yearsExperience: 1, hasClearance: false }));
+  });
+});
+
+describe("is this job real?", () => {
+  it("warns about stale postings and says when the job was last seen on the company site", async () => {
+    const stale = { ...external, freshness: { level: "STALE", label: "Open 9 months", detail: "Up for 9 months. Long-open postings are often filled.",
+      daysOpen: 270, lastCheckedAt: new Date().toISOString(), reposts: 1, quote: null } };
+    mockApi(null, { "job(id": { job: stale } });
+    renderAt("/jobs/8");
+    expect(await screen.findByText(/Up for 9 months/)).toBeInTheDocument();
+    expect(screen.getByText(/Still on Globex's careers site, checked just now/)).toBeInTheDocument();
+  });
+
+  it("can hide stale jobs", async () => {
+    const calls = mockApi(null);
+    renderAt("/?q=engineer");
+    await screen.findByText(/2 results/);
+    await userEvent.click(screen.getByRole("button", { name: "Hide stale" }));
+    await waitFor(() => expect(calls.filter((c) => c.query.includes("searchJobs")).at(-1)!.variables.filter).toMatchObject({ hideStale: true }));
   });
 });
 

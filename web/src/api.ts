@@ -9,6 +9,8 @@ export type Category = "ENGINEERING" | "DATA_AI" | "PRODUCT" | "DESIGN" | "SALES
 export type WorkAuthorization = "US_CITIZEN" | "PERMANENT_RESIDENT" | "AUTHORIZED" | "STUDENT_VISA" | "NEEDS_SPONSORSHIP";
 export type Verdict = "ELIGIBLE" | "CHECK" | "NOT_ELIGIBLE" | "NEEDS_PROFILE";
 export type Outcome = "PASS" | "WARN" | "FAIL" | "UNKNOWN";
+export type FreshnessLevel = "NEW" | "ACTIVE" | "LONG_OPEN" | "STALE" | "EVERGREEN";
+export interface Freshness { level: FreshnessLevel; label: string; detail?: string; daysOpen?: number; lastCheckedAt?: string | null; reposts?: number; quote?: string | null }
 export interface Requirement { kind: string; label: string; quote?: string }
 export interface Eligibility { verdict: Verdict; summary: string; checks?: { kind: string; outcome: Outcome; message: string; quote: string }[] }
 export type Status = "APPLIED" | "INTERVIEW" | "OFFER" | "REJECTED";
@@ -19,7 +21,7 @@ export interface JobSummary {
   id: string; title: string; location: string; remote: boolean; level: Level; category: Category; salaryMin: number | null;
   salaryMax: number | null; postedAt: string; easyApply: boolean; saved: boolean; matchScore: number | null;
   company: Company; myApplication: { id: string; status: Status; kind: string } | null;
-  requirements: Requirement[]; eligibility: Eligibility | null;
+  requirements: Requirement[]; eligibility: Eligibility | null; freshness: Freshness;
 }
 export interface Job extends JobSummary {
   department: string; employmentType: string; applyUrl: string | null; description: string; skills: string[];
@@ -136,9 +138,10 @@ export function subscribe<T>(query: string, token: string, onData: (data: T) => 
 // ---- Queries ----
 
 const SUMMARY = `id title location remote level category salaryMin salaryMax postedAt easyApply saved matchScore
-  company { id name slug } myApplication { id status kind } requirements { kind label } eligibility { verdict summary }`;
+  company { id name slug } myApplication { id status kind } requirements { kind label } eligibility { verdict summary } freshness { level label }`;
 export const JOB_FIELDS = `${SUMMARY} department employmentType applyUrl description skills missingSkills applicationCount status
   requirements { kind label quote } eligibility { verdict summary checks { kind outcome message quote } }
+  freshness { level label detail daysOpen lastCheckedAt reposts quote }
   company { id name slug website about source openJobs }`;
 const APP = `id status kind notes appliedAt updatedAt job { id title location company { name slug } }`;
 const ME = `id name email role headline location skills company { id name slug } resume { filename updatedAt skills downloadPath } unreadNotifications

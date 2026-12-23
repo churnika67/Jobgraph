@@ -98,6 +98,14 @@ export function JobDetail({ id, onChange, full }: Props) {
         </div>
       )}
 
+      {!job.easyApply && job.freshness && (
+        <p className={`fresh-line ${job.freshness.level.toLowerCase()}`}>
+          <b>{job.freshness.label}.</b> {job.freshness.detail}
+          {job.freshness.lastCheckedAt && <> Still on {job.company.name}'s careers site, checked {ago(job.freshness.lastCheckedAt)}.</>}
+          {job.freshness.quote && job.freshness.quote !== job.title && <blockquote>“{job.freshness.quote}”</blockquote>}
+        </p>
+      )}
+
       {job.eligibility ? (
         <section className={`elig-box ${job.eligibility.verdict.toLowerCase()}`} aria-label="Can you get this job?">
           <h2>{VERDICT_LABEL[job.eligibility.verdict]}</h2>

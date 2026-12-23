@@ -79,6 +79,6 @@ describe("migrations", () => {
     const { db } = await setup();
     expect(await migrate(db)).toEqual([]);
     const rows = await db.all<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
-    expect(rows.map((r) => r.version)).toEqual(["001_init.sql", "002_real_portal.sql", "003_job_category.sql", "004_eligibility.sql"]);
+    expect(rows.map((r) => r.version)).toEqual(["001_init.sql", "002_real_portal.sql", "003_job_category.sql", "004_eligibility.sql", "005_freshness.sql"]);
   });
 });

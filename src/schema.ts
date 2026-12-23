@@ -45,6 +45,20 @@ export const typeDefs = /* GraphQL */ `
   "A knockout rule read from the posting, with the sentence it came from."
   type Requirement { kind: String!, label: String!, quote: String! }
 
+  enum FreshnessLevel { NEW ACTIVE LONG_OPEN STALE EVERGREEN }
+  type Freshness {
+    level: FreshnessLevel!
+    label: String!
+    detail: String!
+    daysOpen: Int!
+    "When JobGraph last saw the job on the company's own careers site. Jobs that disappear are closed within a day."
+    lastCheckedAt: String
+    "Times this role was taken down and posted again, as far as JobGraph has seen."
+    reposts: Int!
+    "The sentence that says the posting is a talent pool, if any."
+    quote: String
+  }
+
   enum CheckOutcome { PASS WARN FAIL UNKNOWN }
   type EligibilityCheck { kind: String!, outcome: CheckOutcome!, message: String!, quote: String! }
 
@@ -112,6 +126,8 @@ export const typeDefs = /* GraphQL */ `
     missingSkills: [String!]!
     "Sponsorship, citizenship, clearance, graduation, enrollment and experience rules found in the posting."
     requirements: [Requirement!]!
+    "Is this job real and current? Based on how long it has been up, talent-pool wording and reposts."
+    freshness: Freshness!
     "Whether the signed-in job seeker can get this job, checked against their profile. Null when signed out."
     eligibility: Eligibility
   }
@@ -171,6 +187,8 @@ export const typeDefs = /* GraphQL */ `
     postedWithinDays: Int
     "Hide jobs whose posting rules the signed-in job seeker out (sponsorship, citizenship, clearance, graduation date, experience)."
     eligibleOnly: Boolean
+    "Hide talent pools and jobs that have been up for more than 6 months."
+    hideStale: Boolean
   }
 
   type ParsedFilter {

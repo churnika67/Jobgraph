@@ -39,6 +39,7 @@ export function JobsPage() {
     easyApplyOnly: params.get("easy") === "1" ? true : null,
     location: params.get("loc") || null,
     eligibleOnly: params.get("elig") === "1" ? true : null,
+    hideStale: params.get("fresh") === "1" ? true : null,
   }), [params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key: string, value: string | null) => {
@@ -107,10 +108,13 @@ export function JobsPage() {
             title="Hide jobs whose posting rules you out: sponsorship, citizenship, clearance, graduation date or experience"
             onClick={() => set("elig", params.get("elig") === "1" ? null : "1")}>Jobs I can get</button>
         )}
+        <button className={params.get("fresh") === "1" ? "chip on" : "chip"} aria-pressed={params.get("fresh") === "1"}
+          title="Hide talent pools and jobs that have been up for more than 6 months"
+          onClick={() => set("fresh", params.get("fresh") === "1" ? null : "1")}>Hide stale</button>
         <button className={params.get("easy") === "1" ? "chip on" : "chip"} aria-pressed={params.get("easy") === "1"} onClick={() => set("easy", params.get("easy") === "1" ? null : "1")}>Easy Apply</button>
         <input className="loc" aria-label="Location" placeholder="City or state" defaultValue={params.get("loc") ?? ""}
           onKeyDown={(e) => { if (e.key === "Enter") set("loc", (e.target as HTMLInputElement).value.trim() || null); }} />
-        {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc") || params.get("elig")) ? (
+        {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc") || params.get("elig") || params.get("fresh")) ? (
           <button className="link" onClick={() => setParams(q ? { q } : {})}>Reset</button>
         ) : null}
       </div>

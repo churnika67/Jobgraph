@@ -51,6 +51,16 @@ export function createLoaders(db: DB, userId: number | null = null, opts: { batc
       const s = new Set(rows.map((r) => r.job_id));
       return keys.map((id) => s.has(id));
     }, o),
+    // Earlier postings of the same role (same company, title and place) that closed before this one appeared.
+    reposts: new DataLoader<number, number>(async (keys) => {
+      const rows = await db.all<{ id: number; n: number }>(
+        `SELECT j.id, COUNT(o.id)::int AS n FROM jobs j
+           JOIN jobs o ON o.company_id = j.company_id AND lower(o.title) = lower(j.title) AND o.location = j.location
+            AND o.status = 'CLOSED' AND o.id <> j.id AND o.first_seen_at < j.first_seen_at
+         WHERE j.id = ANY(?::int[]) GROUP BY j.id`, ids(keys));
+      const m = new Map(rows.map((r) => [r.id, r.n]));
+      return keys.map((id) => m.get(id) ?? 0);
+    }, o),
     applicationCount: new DataLoader<number, number>(async (keys) => {
       const rows = await db.all<{ job_id: number; n: number }>(
         "SELECT job_id, COUNT(*)::int AS n FROM applications WHERE job_id = ANY(?::int[]) GROUP BY job_id", ids(keys));

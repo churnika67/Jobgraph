@@ -17,6 +17,10 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 - Add work authorization, graduation month, years of experience and clearance to your profile (only you can see them). Each job then shows **You can apply**, **Worth checking** (for example a soft "may not sponsor" line, or a 1 to 2 year experience gap), or **Not eligible**, with the reason and the quoted sentence.
 - **Jobs I can get** filters search to jobs that don't rule you out. The filter runs in SQL over the same rules as the verdict, and a test checks that they agree.
 
+**Is this job real?**
+- JobGraph checks every company board daily, so it knows things a copied listing can't: how long a job has really been up, whether it was taken down and posted again, and that it is still on the company's own site (jobs that disappear are closed within a day).
+- 1,499 of 8,681 open jobs have been up for more than 6 months, including new grad roles open for years. Those are flagged, talent-pool postings ("Join our talent community", "Evergreen") are labeled, and **Hide stale** removes both.
+
 **For job seekers**
 - Search about 8,600 open jobs from 38 companies (Stripe, Airbnb, Databricks, Figma, Coinbase, Palantir and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
 - Filter by experience level, job family, date posted, salary, remote, location and Easy Apply. Filters live in the URL, so searches can be shared.
@@ -72,7 +76,7 @@ npm run dev            # API on http://localhost:4000/graphql, in-process Postgr
 npm run import         # pull real jobs into the database (needs internet)
 cd web && npm install && npm run dev   # web app on http://localhost:5173
 
-npm test               # 88 API tests (no database install needed)
+npm test               # 92 API tests (no database install needed)
 TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # same tests on a real server
 cd web && npm test     # component tests
 cd web && npm run e2e  # browser test against a running API and web app
@@ -82,9 +86,10 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 
 ## Tests
 
+- **Freshness (4 tests):** age grading, reposts (same id reopened, or a new id for a closed role), talent-pool wording and the stale filter.
 - **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (11 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter and the profile form.
+- **Web (13 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings and the stale filter.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals
