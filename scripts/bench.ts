@@ -8,8 +8,8 @@ import { NESTED_JOBS } from "../test/helpers.js";
 const RUNS = Number(process.env.RUNS ?? 300);
 
 async function measure(batching: boolean) {
-  const db = openDb();
-  seed(db);
+  const db = await openDb();
+  if (!(await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM jobs"))!.n) await seed(db);
   const yoga = buildServer(db, { batching });
   const send = async () =>
     (await yoga.fetch("http://bench/graphql", {
@@ -32,6 +32,7 @@ async function measure(batching: boolean) {
   return { queries, p50: pct(0.5), p95: pct(0.95) };
 }
 
+console.log(`Database: ${process.env.DATABASE_URL ? "PostgreSQL" : "PGlite (in-process PostgreSQL)"}`);
 const naive = await measure(false);
 const batched = await measure(true);
 const fmt = (n: number) => n.toFixed(2);

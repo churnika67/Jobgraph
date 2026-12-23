@@ -5,7 +5,7 @@ const code = (r: any) => r.errors?.[0]?.extensions?.code;
 
 describe("jobs query", () => {
   it("pages through all jobs with cursors and no overlap", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const q = `query($after:String){ jobs(first: 50, after: $after){ totalCount edges{ node{ id } } pageInfo{ endCursor hasNextPage } } }`;
     const seen = new Set<string>();
     let after: string | null = null;
@@ -22,18 +22,18 @@ describe("jobs query", () => {
   });
 
   it("rejects page sizes above the limit", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     expect(code(await gql(`{ jobs(first: 51){ totalCount } }`))).toBe("BAD_USER_INPUT");
     expect(code(await gql(`{ jobs(first: 0){ totalCount } }`))).toBe("BAD_USER_INPUT");
   });
 
   it("rejects a tampered cursor", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     expect(code(await gql(`{ jobs(after: "bm90LWEtY3Vyc29y"){ totalCount } }`))).toBe("BAD_USER_INPUT");
   });
 
   it("filters by remote, skill and minimum salary together", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const r = await gql(`{ jobs(first: 50, filter:{ remote: true, skill: "Python", minSalary: 120000 }){
       totalCount edges{ node{ remote skills salaryMax } } } }`);
     expect(r.data.jobs.totalCount).toBeGreaterThan(0);
@@ -45,7 +45,7 @@ describe("jobs query", () => {
   });
 
   it("returns a company's jobs through the nested connection", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const r = await gql(`{ companies { id jobs(first: 5){ totalCount edges{ node{ company{ id } } } } } }`);
     const total = r.data.companies.reduce((s: number, c: any) => s + c.jobs.totalCount, 0);
     expect(total).toBe(200);
@@ -55,31 +55,31 @@ describe("jobs query", () => {
 
 describe("auth", () => {
   it("rejects a wrong password", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const r = await gql(`mutation{ login(email:"user1@example.com", password:"nope"){ token } }`);
     expect(code(r)).toBe("UNAUTHENTICATED");
   });
 
   it("returns null for me without a token and the user with one", async () => {
-    const { gql, login } = setup();
+    const { gql, login } = await setup();
     expect((await gql(`{ me { id } }`)).data.me).toBeNull();
     expect((await gql(`{ me { email } }`, {}, await login(2))).data.me.email).toBe("user2@example.com");
   });
 
   it("ignores a forged token", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     expect((await gql(`{ me { id } }`, {}, "not.a.jwt")).data.me).toBeNull();
   });
 
   it("requires sign-in to apply", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     expect(code(await gql(`mutation{ applyToJob(jobId: "1"){ id } }`))).toBe("UNAUTHENTICATED");
   });
 });
 
 describe("application workflow", () => {
   async function freshApplication() {
-    const ctx = setup();
+    const ctx = await setup();
     const token = await ctx.login(1);
     const mine = await ctx.gql(`{ me { applications { job { id } } } }`, {}, token);
     const applied = new Set(mine.data.me.applications.map((a: any) => a.job.id));
@@ -99,7 +99,7 @@ describe("application workflow", () => {
   });
 
   it("returns NOT_FOUND for a missing job", async () => {
-    const { gql, login } = setup();
+    const { gql, login } = await setup();
     expect(code(await gql(`mutation{ applyToJob(jobId:"9999"){ id } }`, {}, await login(1)))).toBe("NOT_FOUND");
   });
 
@@ -128,7 +128,7 @@ describe("application workflow", () => {
   });
 
   it("pipeline counts match the user's applications", async () => {
-    const { gql, login } = setup();
+    const { gql, login } = await setup();
     const token = await login(3);
     const r = await gql(`{ pipeline { status count } me { applications { id } } }`, {}, token);
     const sum = r.data.pipeline.reduce((s: number, p: any) => s + p.count, 0);
@@ -139,7 +139,7 @@ describe("application workflow", () => {
 
 describe("match score", () => {
   it("is null when signed out and between 0 and 1 when signed in", async () => {
-    const { gql, login } = setup();
+    const { gql, login } = await setup();
     const q = `{ jobs(first: 20){ edges{ node{ matchScore } } } }`;
     for (const e of (await gql(q)).data.jobs.edges) expect(e.node.matchScore).toBeNull();
     for (const e of (await gql(q, {}, await login(1))).data.jobs.edges) {
@@ -151,7 +151,7 @@ describe("match score", () => {
 
 describe("safety limits", () => {
   it("rejects queries nested deeper than the limit", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const deep = `{ companies { jobs { edges { node { company { jobs { edges { node { id } } } } } } } } }`;
     const r = await gql(deep);
     expect(r.errors?.[0].message).toMatch(/exceeds maximum operation depth/);
@@ -160,13 +160,13 @@ describe("safety limits", () => {
 
 describe("N+1 batching", () => {
   it("keeps the SQL query count constant for a nested 50-job query", async () => {
-    const batched = setup();
+    const batched = await setup();
     batched.db.queryCount = 0;
     const r = await batched.gql(NESTED_JOBS);
     expect(r.data.jobs.edges).toHaveLength(50);
     const withLoaders = batched.db.queryCount;
 
-    const naive = setup({ batching: false });
+    const naive = await setup({ batching: false });
     naive.db.queryCount = 0;
     await naive.gql(NESTED_JOBS);
     const without = naive.db.queryCount;
@@ -178,10 +178,10 @@ describe("N+1 batching", () => {
 
 describe("error masking", () => {
   it("hides internal error details from clients", async () => {
-    const { db, gql } = setup();
-    db.exec("DROP TABLE job_skills");
+    const { db, gql } = await setup();
+    await db.exec("DROP TABLE job_skills");
     const r = await gql(`{ jobs(first: 1){ edges{ node{ skills } } } }`);
     expect(r.errors?.[0].extensions?.code).toBe("INTERNAL_SERVER_ERROR");
-    expect(r.errors?.[0].message).not.toMatch(/job_skills|SQLITE/i);
+    expect(r.errors?.[0].message).not.toMatch(/job_skills|relation|does not exist/i);
   });
 });

@@ -1,57 +1,143 @@
-import Database from "better-sqlite3";
+import { readdirSync, readFileSync } from "node:fs";
+import pg from "pg";
+import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { hashPassword } from "./auth.js";
 
-export type DB = Database.Database & { queryCount: number };
-
-/** Opens a database and counts every SQL statement that runs, so tests and the
- * benchmark can prove how many round trips a GraphQL query costs. */
-export function openDb(file = ":memory:"): DB {
-  const raw = new Database(file) as DB;
-  raw.queryCount = 0;
-  const prepare = raw.prepare.bind(raw);
-  raw.prepare = ((sql: string) => {
-    const stmt = prepare(sql);
-    for (const m of ["get", "all", "run"] as const) {
-      const fn = (stmt as any)[m].bind(stmt);
-      (stmt as any)[m] = (...args: unknown[]) => {
-        raw.queryCount++;
-        return fn(...args);
-      };
-    }
-    return stmt;
-  }) as typeof raw.prepare;
-  raw.pragma("foreign_keys = ON");
-  migrate(raw);
-  return raw;
+/**
+ * The one database interface the app uses. Two drivers implement it:
+ * - PostgreSQL over the network (node-postgres), used in production (Neon) and in CI.
+ * - PGlite, the same PostgreSQL engine compiled to WebAssembly and run in-process, used
+ *   for local development and tests, so they run the exact SQL production runs, with no server.
+ * SQL uses `?` placeholders; they are rewritten to PostgreSQL's `$1, $2, ...`.
+ * Every statement is counted, so tests and the benchmark can prove what a GraphQL query costs.
+ */
+export interface DB {
+  queryCount: number;
+  all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | undefined>;
+  /** Runs a statement and returns the number of rows it changed. */
+  run(sql: string, params?: unknown[]): Promise<number>;
+  /** Runs several statements with no parameters (used for migrations). */
+  exec(sql: string): Promise<void>;
+  /** Runs fn in one transaction: all of its statements commit together or none do. */
+  tx<T>(fn: (db: DB) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
 }
 
-function migrate(db: DB) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL, skills TEXT NOT NULL DEFAULT ''
-    );
-    CREATE TABLE IF NOT EXISTS companies (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, industry TEXT NOT NULL, hq_city TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS jobs (
-      id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id),
-      title TEXT NOT NULL, location TEXT NOT NULL, remote INTEGER NOT NULL,
-      salary_min INTEGER NOT NULL, salary_max INTEGER NOT NULL, posted_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS job_skills (
-      job_id INTEGER NOT NULL REFERENCES jobs(id), skill TEXT NOT NULL, PRIMARY KEY (job_id, skill)
-    );
-    CREATE TABLE IF NOT EXISTS applications (
-      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-      job_id INTEGER NOT NULL REFERENCES jobs(id), status TEXT NOT NULL,
-      notes TEXT NOT NULL DEFAULT '', applied_at TEXT NOT NULL,
-      UNIQUE (user_id, job_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_jobs_company ON jobs(company_id);
-    CREATE INDEX IF NOT EXISTS idx_apps_user ON applications(user_id);
-    CREATE INDEX IF NOT EXISTS idx_apps_job ON applications(job_id);
-  `);
+const DATE_OID = 1082;
+
+export function toPg(sql: string): string {
+  let i = 0;
+  return sql.replace(/\?/g, () => `$${++i}`);
+}
+
+type Runner = (sql: string, params: unknown[]) => Promise<{ rows: unknown[]; changed: number }>;
+
+function wrap(run: Runner, exec: (sql: string) => Promise<void>, tx: DB["tx"], close: () => Promise<void>, counter: { n: number }): DB {
+  const db: DB = {
+    get queryCount() {
+      return counter.n;
+    },
+    set queryCount(v: number) {
+      counter.n = v;
+    },
+    async all<T>(sql: string, params: unknown[] = []) {
+      counter.n++;
+      return (await run(toPg(sql), params)).rows as T[];
+    },
+    async get<T>(sql: string, params: unknown[] = []) {
+      counter.n++;
+      return (await run(toPg(sql), params)).rows[0] as T | undefined;
+    },
+    async run(sql: string, params: unknown[] = []) {
+      counter.n++;
+      return (await run(toPg(sql), params)).changed;
+    },
+    exec,
+    tx,
+    close,
+  };
+  return db;
+}
+
+/** PostgreSQL over the network. Dates come back as 'YYYY-MM-DD' strings, not JS Dates. */
+async function openPostgres(url: string): Promise<DB> {
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: Number(process.env.DB_POOL_SIZE ?? 5),
+    types: { getTypeParser: ((oid: number, format?: "text" | "binary") => (oid === DATE_OID ? (v: string) => v : pg.types.getTypeParser(oid, format))) as typeof pg.types.getTypeParser },
+  });
+  const counter = { n: 0 };
+  const runOn = (c: pg.Pool | pg.PoolClient): Runner => async (sql, params) => {
+    const r = await c.query(sql, params);
+    return { rows: r.rows, changed: r.rowCount ?? 0 };
+  };
+  const tx: DB["tx"] = async (fn) => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inner = wrap(runOn(client), async (s) => void (await client.query(s)), (f) => f(inner), async () => {}, counter);
+      const out = await fn(inner);
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  };
+  return wrap(runOn(pool), async (s) => void (await pool.query(s)), tx, () => pool.end(), counter);
+}
+
+/** In-process PostgreSQL (WebAssembly). dataDir: undefined for in-memory, or a folder to keep data. */
+export async function openPGlite(dataDir?: string, from?: PGliteInterface): Promise<DB> {
+  const lite = from ?? new PGlite(dataDir, { parsers: { [DATE_OID]: (v: string) => v } });
+  return wrapPGlite(lite);
+}
+
+function wrapPGlite(lite: PGliteInterface): DB & { lite: PGliteInterface } {
+  const counter = { n: 0 };
+  type Q = { query: PGliteInterface["query"]; exec: PGliteInterface["exec"] };
+  const runOn = (c: Q): Runner => async (sql, params) => {
+    const r = await c.query(sql, params);
+    return { rows: r.rows, changed: r.affectedRows ?? 0 };
+  };
+  const tx: DB["tx"] = (fn) =>
+    lite.transaction(async (t) => {
+      const inner = wrap(runOn(t as unknown as Q), async (s) => void (await t.exec(s)), (f) => f(inner), async () => {}, counter);
+      return fn(inner);
+    });
+  const db = wrap(runOn(lite), async (s) => void (await lite.exec(s)), tx, () => lite.close(), counter);
+  return Object.assign(db, { lite });
+}
+
+/** Opens the database named by DATABASE_URL (PostgreSQL), or an in-process one, and migrates it. */
+export async function openDb(url = process.env.DATABASE_URL): Promise<DB> {
+  const db = url ? await openPostgres(url) : await openPGlite(process.env.PGLITE_DIR);
+  await migrate(db);
+  db.queryCount = 0;
+  return db;
+}
+
+const MIGRATIONS_DIR = new URL("../migrations/", import.meta.url);
+
+/** Applies each migrations/NNN_*.sql file once, in order, each in its own transaction. */
+export async function migrate(db: DB): Promise<string[]> {
+  await db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  const done = new Set((await db.all<{ version: string }>("SELECT version FROM schema_migrations")).map((r) => r.version));
+  const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d+_.*\.sql$/.test(f)).sort();
+  const applied: string[] = [];
+  for (const file of files) {
+    if (done.has(file)) continue;
+    const sql = readFileSync(new URL(file, MIGRATIONS_DIR), "utf8");
+    await db.tx(async (t) => {
+      await t.exec(sql);
+      await t.run("INSERT INTO schema_migrations (version) VALUES (?)", [file]);
+    });
+    applied.push(file);
+  }
+  return applied;
 }
 
 /** Small deterministic PRNG so every seed run produces the same data. */
@@ -71,42 +157,47 @@ const STATUSES = ["APPLIED", "INTERVIEW", "OFFER", "REJECTED"];
 
 export const DEMO_PASSWORD = "demo-password";
 
-export function seed(db: DB, opts = { companies: 20, jobs: 200, users: 5, applications: 300 }) {
+/** Inserts rows in one multi-row statement. */
+async function insertMany(db: DB, head: string, rows: unknown[][], tail = "") {
+  if (!rows.length) return;
+  const one = `(${rows[0].map(() => "?").join(", ")})`;
+  await db.run(`${head} VALUES ${rows.map(() => one).join(", ")} ${tail}`, rows.flat());
+}
+
+/** Fills an empty database with the same demo data every time. */
+export async function seed(db: DB, opts = { companies: 20, jobs: 200, users: 5, applications: 300 }) {
   const r = rng(42);
   const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
-  const tx = db.transaction(() => {
-    const addCompany = db.prepare("INSERT INTO companies (name, industry, hq_city) VALUES (?, ?, ?)");
-    for (let i = 1; i <= opts.companies; i++) addCompany.run(`Company ${i}`, pick(INDUSTRIES), pick(CITIES));
-
-    const addJob = db.prepare(
-      "INSERT INTO jobs (company_id, title, location, remote, salary_min, salary_max, posted_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    );
-    const addSkill = db.prepare("INSERT OR IGNORE INTO job_skills (job_id, skill) VALUES (?, ?)");
-    for (let i = 1; i <= opts.jobs; i++) {
-      const min = 80 + Math.floor(r() * 60);
-      const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
-      addJob.run(1 + Math.floor(r() * opts.companies), pick(TITLES), pick(CITIES), r() < 0.3 ? 1 : 0,
-        min * 1000, (min + 20 + Math.floor(r() * 40)) * 1000, `2026-11-${day}`);
-      const n = 3 + Math.floor(r() * 3);
-      for (let k = 0; k < n; k++) addSkill.run(i, pick(SKILLS));
-    }
-
-    const addUser = db.prepare("INSERT INTO users (name, email, password_hash, skills) VALUES (?, ?, ?, ?)");
-    const hash = hashPassword(DEMO_PASSWORD);
-    for (let i = 1; i <= opts.users; i++) {
-      const skills = new Set<string>();
-      while (skills.size < 5) skills.add(pick(SKILLS));
-      addUser.run(`User ${i}`, `user${i}@example.com`, hash, [...skills].join(","));
-    }
-
-    const addApp = db.prepare(
-      "INSERT OR IGNORE INTO applications (user_id, job_id, status, applied_at) VALUES (?, ?, ?, ?)"
-    );
-    for (let i = 0; i < opts.applications; i++) {
-      const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
-      addApp.run(1 + Math.floor(r() * opts.users), 1 + Math.floor(r() * opts.jobs), pick(STATUSES), `2026-12-${day}`);
-    }
+  const companies: unknown[][] = [];
+  for (let i = 1; i <= opts.companies; i++) companies.push([`Company ${i}`, pick(INDUSTRIES), pick(CITIES)]);
+  const jobs: unknown[][] = [];
+  const skills: unknown[][] = [];
+  for (let i = 1; i <= opts.jobs; i++) {
+    const min = 80 + Math.floor(r() * 60);
+    const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
+    jobs.push([1 + Math.floor(r() * opts.companies), pick(TITLES), pick(CITIES), r() < 0.3,
+      min * 1000, (min + 20 + Math.floor(r() * 40)) * 1000, `2026-11-${day}`]);
+    const n = 3 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) skills.push([i, pick(SKILLS)]);
+  }
+  const hash = hashPassword(DEMO_PASSWORD);
+  const users: unknown[][] = [];
+  for (let i = 1; i <= opts.users; i++) {
+    const s = new Set<string>();
+    while (s.size < 5) s.add(pick(SKILLS));
+    users.push([`User ${i}`, `user${i}@example.com`, hash, [...s].join(",")]);
+  }
+  const apps: unknown[][] = [];
+  for (let i = 0; i < opts.applications; i++) {
+    const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
+    apps.push([1 + Math.floor(r() * opts.users), 1 + Math.floor(r() * opts.jobs), pick(STATUSES), `2026-12-${day}`]);
+  }
+  await db.tx(async (t) => {
+    await insertMany(t, "INSERT INTO companies (name, industry, hq_city)", companies);
+    await insertMany(t, "INSERT INTO jobs (company_id, title, location, remote, salary_min, salary_max, posted_at)", jobs);
+    await insertMany(t, "INSERT INTO job_skills (job_id, skill)", skills, "ON CONFLICT DO NOTHING");
+    await insertMany(t, "INSERT INTO users (name, email, password_hash, skills)", users);
+    await insertMany(t, "INSERT INTO applications (user_id, job_id, status, applied_at)", apps, "ON CONFLICT DO NOTHING");
   });
-  tx();
   db.queryCount = 0;
 }

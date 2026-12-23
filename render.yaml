@@ -1,0 +1,14 @@
+# Render Blueprint for the API (free plan). DATABASE_URL comes from Neon; set it in the Render dashboard.
+services:
+  - type: web
+    name: jobgraph-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /graphql?query=%7B__typename%7D
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false

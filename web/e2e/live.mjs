@@ -30,10 +30,12 @@ try {
 
   const first = a.locator("li.job", { has: a.locator("button:has-text('Apply')") }).first();
   const title = (await first.locator("strong").textContent()).trim();
+  const jobId = await first.getAttribute("data-job-id");
   const before = await b.locator("[data-testid=col-APPLIED] .app-card").count();
   await first.locator("button:has-text('Apply')").click();
 
-  const cardIn = (page, col) => page.locator(`[data-testid=col-${col}] .app-card`, { hasText: title }).first();
+  // Cards are matched by job id, not title, since several jobs can share a title.
+  const cardIn = (page, col) => page.locator(`[data-testid=col-${col}] .app-card[data-job-id="${jobId}"]`);
   await cardIn(b, "APPLIED").waitFor({ timeout: 5000 }).catch(() => fail("window B did not receive the new application live"));
   const after = await b.locator("[data-testid=col-APPLIED] .app-card").count();
   console.log(`Applied to "${title}". Window B Applied column: ${before} -> ${after} (no reload)`);

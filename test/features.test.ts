@@ -6,7 +6,7 @@ import { RateLimiter, queryCost } from "../src/limits.js";
 const code = (r: any) => r.errors?.[0]?.extensions?.code;
 
 /** Opens a GraphQL subscription over Server-Sent Events and returns a function that reads the next event. */
-async function subscribe(yoga: ReturnType<typeof setup>["yoga"], token?: string) {
+async function subscribe(yoga: Awaited<ReturnType<typeof setup>>["yoga"], token?: string) {
   const res = await yoga.fetch("http://test/graphql", {
     method: "POST",
     headers: {
@@ -56,7 +56,7 @@ async function unappliedJob(gql: any, token: string) {
 
 describe("real-time subscription", () => {
   it("pushes the user's own application events as they happen", async () => {
-    const { yoga, gql, login } = setup();
+    const { yoga, gql, login } = await setup();
     const token = await login(1);
     const sub = await subscribe(yoga, token);
     const jobId = await unappliedJob(gql, token);
@@ -70,7 +70,7 @@ describe("real-time subscription", () => {
   });
 
   it("does not leak one user's events to another user", async () => {
-    const { yoga, gql, login } = setup();
+    const { yoga, gql, login } = await setup();
     const alice = await login(1);
     const bob = await login(2);
     const bobSub = await subscribe(yoga, bob);
@@ -83,7 +83,7 @@ describe("real-time subscription", () => {
   });
 
   it("requires sign-in", async () => {
-    const { yoga } = setup();
+    const { yoga } = await setup();
     const sub = await subscribe(yoga);
     // An unauthenticated subscription gets one error event instead of a stream.
     const res = await sub.next(300);
@@ -94,7 +94,7 @@ describe("real-time subscription", () => {
 
 describe("my status on each job", () => {
   it("shows the signed-in user's status and null for jobs they have not applied to", async () => {
-    const { gql, login } = setup();
+    const { gql, login } = await setup();
     const token = await login(1);
     const mine = await gql(`{ me { applications { status job { id } } } }`, {}, token);
     const byJob = new Map(mine.data.me.applications.map((a: any) => [a.job.id, a.status]));
@@ -107,7 +107,7 @@ describe("my status on each job", () => {
 
 describe("plain-English search", () => {
   it("turns a sentence into a filter and returns matching jobs", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     const r = await gql(`{ searchJobs(query: "remote python jobs over 120k", first: 50){
       parser filter{ remote skill minSalary location titleContains }
       jobs{ totalCount edges{ node{ remote skills salaryMax } } } } }`);
@@ -123,20 +123,20 @@ describe("plain-English search", () => {
   });
 
   it("uses the LLM parser when it is on", async () => {
-    const { gql } = setup({ llmParser: async () => ({ location: "Austin", titleContains: null, remote: null, minSalary: null, skill: null }) });
+    const { gql } = await setup({ llmParser: async () => ({ location: "Austin", titleContains: null, remote: null, minSalary: null, skill: null }) });
     const r = await gql(`{ searchJobs(query: "jobs in the Texas capital"){ parser filter{ location } jobs{ edges{ node{ location } } } } }`);
     expect(r.data.searchJobs.parser).toBe("llm");
     for (const e of r.data.searchJobs.jobs.edges) expect(e.node.location).toBe("Austin");
   });
 
   it("falls back to the rules parser when the LLM call fails", async () => {
-    const { gql } = setup({ llmParser: async () => { throw new Error("API down"); } });
+    const { gql } = await setup({ llmParser: async () => { throw new Error("API down"); } });
     const r = await gql(`{ searchJobs(query: "remote kafka jobs"){ parser filter{ remote skill } } }`);
     expect(r.data.searchJobs).toMatchObject({ parser: "rules-fallback", filter: { remote: true, skill: "Kafka" } });
   });
 
   it("rejects an empty or very long search", async () => {
-    const { gql } = setup();
+    const { gql } = await setup();
     expect(code(await gql(`{ searchJobs(query: "   "){ parser } }`))).toBe("BAD_USER_INPUT");
     expect(code(await gql(`query($q:String!){ searchJobs(query: $q){ parser } }`, { q: "x".repeat(301) }))).toBe("BAD_USER_INPUT");
   });
@@ -144,7 +144,7 @@ describe("plain-English search", () => {
 
 describe("abuse limits", () => {
   it("rate limits each user's writes", async () => {
-    const { gql, login } = setup({ rateLimiter: new RateLimiter(3, 60_000) });
+    const { gql, login } = await setup({ rateLimiter: new RateLimiter(3, 60_000) });
     const token = await login(4);
     const results = [];
     for (const j of ["190", "191", "192", "193"]) results.push(await gql(`mutation($j:ID!){ applyToJob(jobId:$j){ id } }`, { j }, token));
@@ -164,7 +164,7 @@ describe("abuse limits", () => {
   });
 
   it("rejects queries whose estimated cost is too high, before running them", async () => {
-    const { gql, db } = setup();
+    const { gql, db } = await setup();
     db.queryCount = 0;
     const r = await gql(`{ companies { jobs(first: 50) { edges { node { id title skills company { name } } } } } }`);
     expect(code(r)).toBe("QUERY_TOO_EXPENSIVE");
@@ -175,5 +175,42 @@ describe("abuse limits", () => {
     const doc = parse(`query($n:Int){ jobs(first: $n){ edges { node { id } } } }`);
     expect(queryCost(doc, { n: 50 })).toBeGreaterThan(queryCost(doc, { n: 5 }));
     expect(queryCost(parse(`{ jobs(first: 10){ edges { node { id } } } }`))).toBe(1 + 10 + 10 + 10);
+  });
+});
+
+describe("PostgreSQL integrity", () => {
+  it("runs each migration once, even when called again", async () => {
+    const { db } = await setup();
+    const { migrate } = await import("../src/db.js");
+    expect(await migrate(db)).toEqual([]);
+    const rows = await db.all<{ version: string }>("SELECT version FROM schema_migrations");
+    expect(rows.map((r) => r.version)).toContain("001_init.sql");
+  });
+
+  it("lets only one of two simultaneous applies to the same job succeed", async () => {
+    const { gql, login, db } = await setup();
+    const token = await login(2);
+    const free = await db.get<{ id: number }>(
+      "SELECT id FROM jobs WHERE id NOT IN (SELECT job_id FROM applications WHERE user_id = 2) ORDER BY id LIMIT 1");
+    const apply = () => gql(`mutation($id:ID!){ applyToJob(jobId:$id){ id } }`, { id: String(free!.id) }, token);
+    const results = await Promise.all([apply(), apply(), apply()]);
+    expect(results.filter((r) => r.data?.applyToJob).length).toBe(1);
+    expect(results.filter((r) => code(r) === "BAD_USER_INPUT").length).toBe(2);
+  });
+
+  it("applies the same status move only once when two arrive together", async () => {
+    const { gql, login } = await setup();
+    const token = await login(1);
+    const mine = await gql(`{ me { applications(status: APPLIED) { id } } }`, {}, token);
+    const id = mine.data.me.applications[0].id;
+    const move = (s: string) => gql(`mutation($id:ID!,$s:ApplicationStatus!){ updateApplicationStatus(id:$id,status:$s){ status } }`, { id, s }, token);
+    const [a, b] = await Promise.all([move("INTERVIEW"), move("INTERVIEW")]);
+    expect([a, b].filter((r) => r.data?.updateApplicationStatus).length).toBe(1);
+  });
+
+  it("rejects ids that are not valid integers", async () => {
+    const { gql } = await setup();
+    const r = await gql(`{ job(id: "abc") { id } }`);
+    expect(code(r)).toBe("BAD_USER_INPUT");
   });
 });

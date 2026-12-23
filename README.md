@@ -1,6 +1,6 @@
 # JobGraph
 
-A full-stack job application tracker: a GraphQL API (TypeScript, Node.js, GraphQL Yoga, SQLite) and a React web app with a live pipeline board.
+A full-stack job application tracker: a GraphQL API (TypeScript, Node.js, GraphQL Yoga, PostgreSQL) and a React web app with a live pipeline board.
 
 ![Live pipeline board](docs/board.png)
 
@@ -8,7 +8,7 @@ Job seekers can search jobs in plain English, see how well each job matches thei
 
 ## Highlights
 
-- **N+1 fix with DataLoader.** A nested query for 50 jobs, each with its company, skills and application count, takes **5 SQL queries instead of 152** (96.7% fewer). On the in-memory benchmark, median latency drops about 45-60% across runs of 300 requests. A test fails if the query count ever regresses.
+- **N+1 fix with DataLoader.** A nested query for 50 jobs, each with its company, skills and application count, takes **5 SQL queries instead of 152** (96.7% fewer). On PostgreSQL 16, median latency drops from 8.5 ms to 3.1 ms (63% lower) over 200 requests, before any network latency between server and database, which makes the gap larger. A test fails if the query count ever regresses.
 - **Cursor pagination** (Relay-style connections with `edges`, `pageInfo` and `totalCount`), with a page-size cap of 50 and rejection of tampered cursors.
 - **Filtering** by title, location, remote, minimum salary and required skill, validated with Zod.
 - **JWT auth** with scrypt password hashing. Mutations require sign-in, and users can only read or change their own applications.
@@ -19,7 +19,8 @@ Job seekers can search jobs in plain English, see how well each job matches thei
 - **Search evals**: 55 labeled queries in 3 sets (see below), scored per field and per query by `npm run eval`.
 - **Abuse limits**: query depth capped at 6; a query cost estimate (page sizes multiply) rejects expensive queries before any SQL runs; writes are rate limited per user (30 a minute).
 - **Error handling**: client errors return a code (`BAD_USER_INPUT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `QUERY_TOO_EXPENSIVE`). Anything else is masked as `INTERNAL_SERVER_ERROR` so SQL or stack details never leak.
-- **31 integration tests** (Vitest) run against the real GraphQL server. GitHub Actions CI runs type checking, tests, the production build, the search evals and the benchmark.
+- **PostgreSQL with versioned migrations** (`migrations/*.sql`, each applied once inside a transaction and recorded in `schema_migrations`). Constraints do the integrity work: `UNIQUE (user_id, job_id)` stops double applies even when two requests arrive together, and status moves are conditional updates (`WHERE status = <the status that was checked>`), so racing moves can't both win. Tests prove both.
+- **36 integration tests** (Vitest) run against the real GraphQL server, on a real PostgreSQL 16 server in CI and on PGlite (PostgreSQL compiled to WebAssembly, run in-process) locally, so no database install is needed to run them. Each test gets its own copy of a migrated, seeded database. GitHub Actions CI runs type checking, both test runs, the production build, the search evals, the benchmark and the browser test.
 - **Dockerfile** (multi-stage: compile TypeScript, then run with production dependencies only).
 
 
@@ -44,13 +45,24 @@ Demo sign-in: `user1@example.com` to `user5@example.com`, password `demo-passwor
 ```bash
 npm install
 npm run dev        # http://localhost:4000/graphql (opens GraphiQL in a browser)
-npm test           # 31 tests
+npm test           # 36 tests (in-process PostgreSQL, nothing to install)
 npm run bench      # DataLoader on vs off
 npm run eval -- hard            # score the search parser on the hard set
 npm run build && npm start      # production build
 ```
 
 The database is seeded with deterministic synthetic data: 20 companies, 200 jobs, 5 users and about 300 applications. Every demo user signs in with the password `demo-password` (for example `user1@example.com`).
+
+## Database and deployment
+
+The API reads `DATABASE_URL`. With it, it connects to PostgreSQL (for example a free Neon database); without it, it runs an in-process PostgreSQL (PGlite), in memory or in `PGLITE_DIR`. Either way it applies pending migrations on start and seeds demo data into an empty database (`SEED=0` turns that off).
+
+```bash
+DATABASE_URL=postgres://user:pass@host/db npm run dev
+TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # tests on a real server
+```
+
+Free hosting: the API on Render (`render.yaml`, Docker), PostgreSQL on Neon, and the web app on Vercel (`web/vercel.json`). In production the API refuses to start without `JWT_SECRET`, and `CORS_ORIGIN` limits browser access to the web app's address.
 
 ## Example
 
@@ -100,7 +112,8 @@ src/schema.ts      GraphQL type definitions
 src/resolvers.ts   queries, mutations, pagination, validation, pipeline rules
 src/loaders.ts     DataLoader batching (and a naive version for the benchmark)
 src/auth.ts        password hashing and JWT
-src/db.ts          SQLite schema, seed data, SQL query counter
+src/db.ts          database layer (PostgreSQL + PGlite drivers), migration runner, seed data, SQL query counter
+migrations/        versioned SQL migrations
 src/server.ts      Yoga server, depth and cost limits, error masking
 src/limits.ts      query cost estimate and per-user rate limiter
 src/pubsub.ts      per-user subscription topics

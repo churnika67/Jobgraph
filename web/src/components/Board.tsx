@@ -30,7 +30,7 @@ export function Board({ token, apps, flash, onChange, onRemove }: Props) {
               {LABEL[s]} <span className="count">{col.length}</span>
             </h2>
             {col.map((a) => (
-              <article key={a.id} className={a.id === flash ? "app-card flash" : "app-card"}>
+              <article key={a.id} data-job-id={a.job.id} className={a.id === flash ? "app-card flash" : "app-card"}>
                 <strong>{a.job.title}</strong>
                 <span className="muted small">{a.job.company.name}</span>
                 <div className="actions">

@@ -80,7 +80,7 @@ export function Search({ token, apps, onApplied }: Props) {
       )}
       <ul className="jobs">
         {jobs.map((j) => (
-          <li key={j.id} className="job">
+          <li key={j.id} className="job" data-job-id={j.id}>
             <div className="job-main">
               <strong>{j.title}</strong>
               <span className="muted">
