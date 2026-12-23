@@ -48,6 +48,7 @@ jobs:
             package-lock.json
             web/package-lock.json
       - run: npm ci
+      - run: npm run model
       - run: npm ci
         working-directory: web
       - run: npm run typecheck && npm test && npm run build

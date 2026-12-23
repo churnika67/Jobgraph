@@ -93,12 +93,25 @@ export class Matcher {
     return { chunks, vectors: toBytes(flat(await this.embed(chunks))) };
   }
 
-  /** Scores for every open job with a vector, or null without a resume. */
+  private warned = false;
+
+  /** Scores for every open job with a vector, or null without a resume (or if the model can't run). */
   async scores(userId: number): Promise<UserScores | null> {
+    try {
+      return await this.computeScores(userId);
+    } catch (e) {
+      // Matching is an extra: a missing or broken model must never break job pages.
+      if (!this.warned) console.error("Resume matching unavailable:", e);
+      this.warned = true;
+      return null;
+    }
+  }
+
+  private async computeScores(userId: number): Promise<UserScores | null> {
     await this.ready();
     const u = await this.db.get<{ resume_text: string | null; resume_updated_at: string | Date | null; resume_chunks: string[] | null; resume_vectors: Uint8Array | null }>(
       "SELECT resume_text, resume_updated_at, resume_chunks, resume_vectors FROM users WHERE id = ?", [userId]);
-    if (!u?.resume_text) return null;
+    if (!u?.resume_text || !this.vecs.size) return null;
     const key = `${new Date(u.resume_updated_at ?? 0).getTime()}:${this.version}`;
     const cached = this.users.get(userId);
     if (cached?.key === key) return cached;
