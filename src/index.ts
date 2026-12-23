@@ -4,6 +4,7 @@ import { buildServer } from "./server.js";
 import { importDue, importJobs } from "./ingest/run.js";
 import { fillRequirements } from "./eligibility/fill.js";
 import { linkCompanies, loadH1b } from "./h1b.js";
+import { Matcher } from "./match/matcher.js";
 
 if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
   console.error("JWT_SECRET must be set in production.");
@@ -44,11 +45,29 @@ async function refreshJobs() {
     importing = false;
   }
 }
-setTimeout(refreshJobs, 5_000);
-setInterval(refreshJobs, 60 * 60 * 1000).unref();
+// Resume matching: embed jobs that have no vector yet, a small batch at a time so requests stay fast
+// on a small server. MATCHING=0 turns it off.
+const matcher = new Matcher(db);
+let embedding = false;
+async function embedJobs() {
+  if (embedding || process.env.MATCHING === "0") return;
+  embedding = true;
+  try {
+    const t = Date.now();
+    let total = 0;
+    for (let n; (n = await matcher.fill({ batch: 8, max: 200, pauseMs: 250 })); ) total += n;
+    if (total) console.log(`Embedded ${total} jobs for matching in ${Math.round((Date.now() - t) / 1000)} s (${matcher.size} ready).`);
+  } catch (e) {
+    console.error("Job embedding failed:", e);
+  } finally {
+    embedding = false;
+  }
+}
+setTimeout(() => refreshJobs().then(embedJobs), 5_000);
+setInterval(() => refreshJobs().then(embedJobs), 60 * 60 * 1000).unref();
 
 const port = Number(process.env.PORT ?? 4000);
-const server = createServer(buildServer(db)).listen(port, () => {
+const server = createServer(buildServer(db, { matcher })).listen(port, () => {
   console.log(`JobGraph API on http://localhost:${port}/graphql (${process.env.DATABASE_URL ? "PostgreSQL" : "PGlite"})`);
 });
 

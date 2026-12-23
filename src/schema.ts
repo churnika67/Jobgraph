@@ -7,7 +7,17 @@ export const typeDefs = /* GraphQL */ `
   enum ApplicationStatus { APPLIED INTERVIEW OFFER REJECTED }
   "EASY_APPLY: applied in JobGraph to a job an employer posted here. TRACKED: applied on the company's own site and tracked here."
   enum ApplicationKind { EASY_APPLY TRACKED }
-  enum JobSort { NEWEST RELEVANCE }
+  enum JobSort { NEWEST RELEVANCE BEST_MATCH }
+
+  type JobFit {
+    """Share of open jobs this one ranks above for the resume (0 to 99)."""
+    percentile: Int!
+    """In the top N percent of open jobs for the resume."""
+    top: Int!
+    label: String!
+    """The resume passage closest to this job."""
+    reason: String
+  }
   enum JobStatus { OPEN CLOSED }
 
   type User {
@@ -147,6 +157,8 @@ export const typeDefs = /* GraphQL */ `
     myApplication: Application
     "Share of the job's skills found in your profile and resume (0 to 1). Null when signed out."
     matchScore: Float
+    """How the signed-in job seeker's resume fits this job, compared with all open jobs. Null without a resume."""
+    fit: JobFit
     missingSkills: [String!]!
     "Sponsorship, citizenship, clearance, graduation, enrollment and experience rules found in the posting."
     requirements: [Requirement!]!

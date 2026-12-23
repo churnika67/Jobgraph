@@ -1,0 +1,13 @@
+# relevant: machine learning|ml engineer|\bml\b|ai engineer|applied scientist|research scientist|deep learning|\bai\b
+Priya Shah
+priya@example.com
+EXPERIENCE
+Machine Learning Research Assistant, Example University
+- Trained transformer models in PyTorch for medical image segmentation on 4 GPUs with distributed data parallel.
+- Fine-tuned a language model with LoRA for document classification, raising F1 from 0.71 to 0.83.
+- Built an evaluation harness that reports calibration and per-class errors for every model run.
+PROJECTS
+Retrieval-augmented question answering over company filings using embeddings and a vector database.
+Served a model behind a FastAPI endpoint with batching, measured p95 latency under load.
+SKILLS
+Python, PyTorch, Hugging Face Transformers, scikit-learn, LLMs, RAG, CUDA, MLflow, FastAPI

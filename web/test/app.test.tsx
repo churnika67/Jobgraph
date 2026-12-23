@@ -171,6 +171,23 @@ describe("is this job real?", () => {
   });
 });
 
+describe("resume fit", () => {
+  it("shows where a job ranks for the resume, the closest resume line, and sorts by best match", async () => {
+    localStorage.setItem("jobgraph.token", "t");
+    const fit = { top: 3, percentile: 97, label: "Strong match", reason: "Built Spark pipelines that load 40 million rows a day into Snowflake." };
+    const calls = mockApi(candidate, { "job(id": { job: { ...job, fit } } });
+    renderAt("/jobs/7");
+    const box = await screen.findByRole("region", { name: "How you match" });
+    expect(within(box).getByText(/top 3% of open jobs for your resume/)).toBeInTheDocument();
+    expect(within(box).getByText(/Closest part of your resume: “Built Spark pipelines/)).toBeInTheDocument();
+    cleanup();
+    renderAt("/?q=engineer");
+    await screen.findByText(/2 results/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "BEST_MATCH");
+    await waitFor(() => expect(calls.filter((c) => c.query.includes("searchJobs")).at(-1)!.variables.sort).toBe("BEST_MATCH"));
+  });
+});
+
 describe("visa sponsorship", () => {
   it("shows the company's H-1B record for this kind of role, and can filter to sponsors", async () => {
     const sponsored = { ...external, sponsorship: { fiscalYear: 2026, filings: 120, entryLevel: 20, employerNames: ["Globex Corporation"],

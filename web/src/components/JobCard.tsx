@@ -22,7 +22,8 @@ export function JobCard({ job, active, onSelect }: { job: JobSummary; active?: b
               <span className="pill sponsor" title={`${job.sponsorship.similar.filings} H-1B applications for similar roles last year`}>H-1B sponsor</span>
             )}
             <span className="pill">{LEVEL_LABEL[job.level]}</span>
-            {job.matchScore != null && <span className={`pill match ${job.matchScore >= 0.6 ? "high" : ""}`}>{Math.round(job.matchScore * 100)}% skills match</span>}
+            {job.fit && <span className={`pill fit ${job.fit.top <= 5 ? "high" : ""}`} title={job.fit.label}>Top {job.fit.top}% match</span>}
+            {!job.fit && job.matchScore != null && <span className={`pill match ${job.matchScore >= 0.6 ? "high" : ""}`}>{Math.round(job.matchScore * 100)}% skills match</span>}
           </div>
           <span className="muted small">
             {job.myApplication ? <b className="applied">{job.myApplication.kind === "TRACKED" ? "Tracking" : "Applied"} · {STATUS_LABEL[job.myApplication.status]}</b> : ago(job.postedAt)}

@@ -14,6 +14,9 @@ import type { PubSub } from "./pubsub.js";
 import type { RateLimiter } from "./limits.js";
 import { categoryOf, extractSkills, levelFromTitle } from "./ingest/normalize.js";
 import { readResume, RESUME_MAX_BYTES } from "./resume.js";
+import type { Matcher } from "./match/matcher.js";
+
+type Sort = "NEWEST" | "RELEVANCE" | "BEST_MATCH";
 
 export type Context = {
   db: DB;
@@ -22,6 +25,7 @@ export type Context = {
   pubsub: PubSub;
   rateLimiter: RateLimiter;
   llmParser: ((query: string) => Promise<JobFilter>) | undefined;
+  matcher: Matcher;
 };
 
 /** Job columns for lists. The description and search vector are large, so they are loaded only when asked for. */
@@ -157,7 +161,7 @@ function buildWhere(f: NonNullable<z.infer<typeof filterSchema>>, base: Where): 
   return { where, params };
 }
 
-async function pageJobs(db: DB, w: Where, sort: "NEWEST" | "RELEVANCE", keywords: string | null, first: number, after?: string | null) {
+async function pageJobs(db: DB, w: Where, sort: Sort, keywords: string | null, first: number, after?: string | null, rank?: Map<number, number> | null) {
   if (first < 1 || first > MAX_PAGE_SIZE) throw err(`first must be between 1 and ${MAX_PAGE_SIZE}.`, "BAD_USER_INPUT");
   const whereSql = (extra: string[] = []) => {
     const all = [...w.where, ...extra];
@@ -167,7 +171,16 @@ async function pageJobs(db: DB, w: Where, sort: "NEWEST" | "RELEVANCE", keywords
   const cursor = after ? decodeCursor(after) : null;
   let rows: JobRow[];
   let nextCursor: (r: JobRow, i: number) => string;
-  if (sort === "RELEVANCE" && keywords) {
+  if (sort === "BEST_MATCH" && rank) {
+    // Rank every matching job by resume fit in memory, then load only the page.
+    const offset = cursor?.kind === "o" ? cursor.offset : 0;
+    const ids = (await db.all<{ id: number; posted_at: string }>(`SELECT jobs.id FROM jobs ${whereSql()}`, w.params)).map((r) => r.id);
+    ids.sort((a, b) => (rank.get(b) ?? -Infinity) - (rank.get(a) ?? -Infinity) || b - a);
+    const pageIds = ids.slice(offset, offset + first + 1);
+    const byId = new Map((pageIds.length ? await db.all<JobRow>(`SELECT ${JOB_COLS} FROM jobs WHERE jobs.id = ANY(?::int[])`, [pageIds]) : []).map((r) => [r.id, r]));
+    rows = pageIds.map((id) => byId.get(id)!).filter(Boolean);
+    nextCursor = (_r, i) => b64(`o:${offset + i + 1}`);
+  } else if (sort === "RELEVANCE" && keywords) {
     const offset = cursor?.kind === "o" ? cursor.offset : 0;
     rows = await db.all<JobRow>(
       `SELECT ${JOB_COLS}, ts_rank_cd(jobs.search, websearch_to_tsquery('english', ?)) AS rank FROM jobs ${whereSql()}
@@ -200,7 +213,7 @@ const profileOf = (u: UserRow): Profile => ({
   workAuthorization: u.work_authorization, graduation: u.graduation, yearsExperience: u.years_experience, hasClearance: u.has_clearance,
 });
 
-async function listJobs(ctx: Context, rawFilter: unknown, sort: "NEWEST" | "RELEVANCE" | null | undefined, first: number, after?: string | null) {
+async function listJobs(ctx: Context, rawFilter: unknown, sort: Sort | null | undefined, first: number, after?: string | null) {
   const parsed = filterSchema.safeParse(rawFilter);
   if (!parsed.success) throw err(parsed.error.issues[0].message, "BAD_USER_INPUT");
   const f = parsed.data ?? {};
@@ -211,7 +224,12 @@ async function listJobs(ctx: Context, rawFilter: unknown, sort: "NEWEST" | "RELE
     w.params.push(...e.params);
   }
   const keywords = f.keywords?.trim() || null;
-  return pageJobs(ctx.db, w, sort ?? (keywords ? "RELEVANCE" : "NEWEST"), keywords, first, after);
+  let rank: Map<number, number> | null = null;
+  if (sort === "BEST_MATCH") {
+    rank = ctx.userId == null ? null : (await ctx.matcher.scores(ctx.userId))?.byJob ?? null;
+    if (!rank) throw err("Upload your resume to sort jobs by how well they match it.", "BAD_USER_INPUT");
+  }
+  return pageJobs(ctx.db, w, sort ?? (keywords ? "RELEVANCE" : "NEWEST"), keywords, first, after, rank);
 }
 
 // ---- Applications and notifications ----------------------------------------------------------------
@@ -343,11 +361,11 @@ export const resolvers = {
       ctx.userId == null ? null : ((await ctx.db.get("SELECT * FROM users WHERE id = ?", [ctx.userId])) ?? null),
     job: async (_: unknown, { id }: { id: string }, ctx: Context) =>
       (await ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(id)])) ?? null,
-    jobs: (_: unknown, args: { filter?: unknown; sort?: "NEWEST" | "RELEVANCE"; first: number; after?: string | null }, ctx: Context) =>
+    jobs: (_: unknown, args: { filter?: unknown; sort?: Sort; first: number; after?: string | null }, ctx: Context) =>
       listJobs(ctx, args.filter, args.sort, args.first, args.after),
     searchJobs: async (
       _: unknown,
-      args: { query: string; filter?: JobFilter | null; sort?: "NEWEST" | "RELEVANCE" | null; first: number; after?: string | null },
+      args: { query: string; filter?: JobFilter | null; sort?: Sort | null; first: number; after?: string | null },
       ctx: Context,
     ) => {
       const query = args.query.trim();
@@ -469,14 +487,18 @@ export const resolvers = {
       if (file.size > RESUME_MAX_BYTES) throw err("Resumes can be up to 2 MB.", "BAD_USER_INPUT");
       const bytes = new Uint8Array(await file.arrayBuffer());
       const text = await readResume(bytes, file.name).catch((e: Error) => { throw err(e.message, "BAD_USER_INPUT"); });
+      // Matching data. If the model fails, the upload still works and matching retries on first use.
+      const m = await ctx.matcher.embedResume(text).catch((e) => { console.error("Resume embedding failed:", e); return null; });
+      ctx.matcher.forget(userId);
       return ctx.db.get(
-        "UPDATE users SET resume_file = ?, resume_filename = ?, resume_text = ?, resume_updated_at = now() WHERE id = ? RETURNING *",
-        [Buffer.from(bytes), file.name.slice(0, 200), text, userId],
+        `UPDATE users SET resume_file = ?, resume_filename = ?, resume_text = ?, resume_updated_at = now(),
+           resume_chunks = ?::jsonb, resume_vectors = ? WHERE id = ? RETURNING *`,
+        [Buffer.from(bytes), file.name.slice(0, 200), text, m ? JSON.stringify(m.chunks) : null, m?.vectors ?? null, userId],
       );
     },
     deleteResume: (_: unknown, __: unknown, ctx: Context) =>
       ctx.db.get(
-        "UPDATE users SET resume_file = NULL, resume_filename = NULL, resume_text = NULL, resume_updated_at = NULL WHERE id = ? RETURNING *",
+        "UPDATE users SET resume_file = NULL, resume_filename = NULL, resume_text = NULL, resume_updated_at = NULL, resume_chunks = NULL, resume_vectors = NULL WHERE id = ? RETURNING *",
         [requireUser(ctx)],
       ),
     saveJob: async (_: unknown, { jobId }: { jobId: string }, ctx: Context) => {
@@ -676,6 +698,11 @@ export const resolvers = {
       const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
       if (!needed.length) return null;
       return Math.round((needed.filter((s) => mine.has(s)).length / needed.length) * 100) / 100;
+    },
+    fit: async (j: JobRow, _: unknown, ctx: Context) => {
+      if (ctx.userId == null) return null;
+      if ((await viewer(ctx)).role !== "CANDIDATE") return null;
+      return ctx.matcher.fitFor(ctx.userId, j.id);
     },
     missingSkills: async (j: JobRow, _: unknown, ctx: Context) => {
       if (ctx.userId == null) return [];

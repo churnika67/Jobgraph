@@ -11,13 +11,16 @@
     "bench": "tsx scripts/bench.ts",
     "eval": "tsx scripts/eval-search.ts",
     "import": "tsx scripts/import.ts",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "eval:match": "tsx scripts/eval-match.ts",
+    "model": "node scripts/fetch-model.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
+    "@huggingface/transformers": "^3.8.1",
     "dataloader": "^2.2.3",
     "graphql": "^17.1.0",
     "graphql-depth-limit": "^1.1.0",

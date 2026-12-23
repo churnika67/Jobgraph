@@ -1,0 +1,12 @@
+# relevant: designer|design lead|\bux\b|user experience|\bui\b
+Morgan Diaz
+morgan@example.com
+EXPERIENCE
+Product Design Intern, Example Travel
+- Designed the mobile booking flow in Figma, from wireframes to high fidelity prototypes.
+- Ran usability tests with 12 travelers and cut checkout drop-off by redesigning the payment step.
+- Contributed icons and components to the design system with accessibility guidelines.
+PROJECTS
+Redesigned a city transit app: journey maps, information architecture and an interactive prototype.
+SKILLS
+Figma, prototyping, user research, interaction design, visual design, design systems, accessibility

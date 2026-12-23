@@ -224,3 +224,9 @@ blockquote { margin: 4px 0 0; padding: 4px 10px; border-left: 3px solid #c9ced3;
 .sponsor-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
 .sponsor-table th, .sponsor-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .sponsor-table td.num, .sponsor-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Resume fit */
+.pill.fit { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.pill.fit.high { background: var(--good-soft); color: var(--good); }
+.fit-line { margin-bottom: 10px; }
+.fit-line p { margin: 0 0 6px; }

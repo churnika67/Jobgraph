@@ -9,6 +9,7 @@ import { makePubSub } from "./pubsub.js";
 import { RateLimiter, queryCost, costError } from "./limits.js";
 import type { JobFilter } from "./search/vocab.js";
 import type { DB } from "./db.js";
+import { Matcher } from "./match/matcher.js";
 
 export const MAX_DEPTH = 6;
 export const MAX_COST = 5000;
@@ -19,6 +20,8 @@ export type ServerOptions = {
   llmParser?: (query: string) => Promise<JobFilter>;
   rateLimiter?: RateLimiter;
   maxCost?: number;
+  /** Resume matcher, or a function that makes one for the database (tests use this to reach it). */
+  matcher?: Matcher | ((db: DB) => Matcher);
 };
 
 const ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()) : null;
@@ -33,6 +36,7 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
   const pubsub = makePubSub();
   const rateLimiter = opts.rateLimiter ?? new RateLimiter();
   const maxCost = opts.maxCost ?? MAX_COST;
+  const matcher = typeof opts.matcher === "function" ? opts.matcher(db) : opts.matcher ?? new Matcher(db);
 
   const limits = <Plugin>{
     onValidate: ({ addValidationRule }) => addValidationRule(depthLimit(MAX_DEPTH)),
@@ -101,6 +105,7 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
       pubsub,
       rateLimiter,
       llmParser: opts.llmParser,
+      matcher,
       };
     },
   });

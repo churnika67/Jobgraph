@@ -1,0 +1,13 @@
+# relevant: front[- ]?end|ui engineer|web engineer|web developer|design engineer
+Sam Rivera
+sam@example.com
+EXPERIENCE
+Frontend Engineering Intern, Example Media
+- Built React and TypeScript components for a design system used across 6 web apps.
+- Improved page load time by lazy loading routes and images; Lighthouse performance score went from 61 to 92.
+- Wrote accessible forms that pass WCAG checks, with keyboard navigation and screen reader labels.
+PROJECTS
+Recipe sharing web app in Next.js with server-side rendering, Tailwind CSS and a GraphQL client.
+Browser extension that highlights unreadable color contrast on any web page.
+SKILLS
+JavaScript, TypeScript, React, Next.js, HTML, CSS, Tailwind, Jest, Playwright, Figma

@@ -20,6 +20,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run model
       - run: npm run typecheck
       - name: Tests on in-process PostgreSQL (PGlite)
         run: npm test

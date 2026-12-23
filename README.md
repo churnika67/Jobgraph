@@ -25,6 +25,13 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 
 ![H-1B record for the job's kind of role](docs/sponsorship.png)
 
+**How well does my resume fit?**
+- Each job shows where it ranks among all open jobs for your resume ("Top 3% match"), and the part of your resume closest to it, so the score explains itself.
+- **Best match for my resume** sorts any search by fit. Combined with "Jobs I can get", it lists the jobs you both fit and are allowed to get.
+- The model is [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), a small open-source sentence embedding model (Apache-2.0, 23 MB quantized) that runs inside the API server. No paid API and no resume text leaves the server.
+
+![Resume fit with the closest resume line](docs/resume-fit.png)
+
 **Is this job real?**
 - JobGraph checks every company board daily, so it knows things a copied listing can't: how long a job has really been up, whether it was taken down and posted again, and that it is still on the company's own site (jobs that disappear are closed within a day).
 - 1,499 of 8,681 open jobs have been up for more than 6 months, including new grad roles open for years. Those are flagged, talent-pool postings ("Join our talent community", "Evergreen") are labeled, and **Hide stale** removes both.
@@ -67,6 +74,25 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 ### Visa sponsorship
 `scripts/h1b/build.py` reads the DOL LCA disclosure files (`LCA_Disclosure_Data_FY2026_Q1..Q4.xlsx` from dol.gov), keeps certified H-1B cases, normalizes employer names (drops Inc, LLC, punctuation), maps SOC titles to job families and annualizes wages. The result is a 2.4 MB gzipped JSON lines file in `data/`, loaded once into `h1b_employers` by `src/h1b.ts`. Companies link to one or more employer keys (aliases live in `sources.ts`), a DataLoader merges them per request, and the filter is a single SQL sum over the job's family. The "positions" column is ignored because some filings report thousands of positions.
 
+### Resume matching
+`src/match/` embeds each open job once (the title plus the parts of the posting about the role and the requirements, skipping company boilerplate) and stores the 384-number vector in PostgreSQL. A resume is split into short passages, which are embedded on upload. Scores are computed in the API process: all job vectors fit in about 13 MB of memory, and one user's scores for 8,700 jobs take well under a second, then stay cached until the resume or the jobs change. The fit combines meaning (cosine similarity to the resume) with words (PostgreSQL full-text rank of the resume's words), each standardized across jobs, and is shown as a percentile among open jobs.
+
+`npm run eval:match` measures this. Six sample resumes (data engineer, frontend, backend, ML, product manager, designer) each name the job titles that count as relevant, and the script checks how many of the top 20 and top 50 of 8,679 real open jobs are relevant:
+
+| Ranking | Top 20 relevant | Top 50 relevant |
+|---|---|---|
+| Skill overlap (the earlier score) | 26.7% | 21.7% |
+| Full-text rank of the resume's words | 50.8% | 38.3% |
+| Embedding, first 256 words of the resume | 54.2% | 51.0% |
+| Embedding, mean of passages | 48.3% | 46.7% |
+| Embedding, best passage | 43.3% | 36.7% |
+| Embedding, top 3 passages | 47.5% | 47.0% |
+| **Mean of passages + full-text (used)** | **53.3%** | **55.3%** |
+
+The combination is best in the top 50 and close to best in the top 20; it reads the whole resume (the model itself stops at 256 word pieces), and the closest passage gives the reason shown on each job.
+
+The labels only count exact title matches ("Data Infrastructure" engineer is not counted for the data engineer resume), so the real share is higher; with six resumes the numbers are a sanity check, not a benchmark. Run `npm run model` once first to download the model (23 MB).
+
 ### Search
 `searchJobs(query: "...")` turns the sentence into a typed filter with a free rules parser (titles, levels like "new grad" or "intern", cities and states, remote, salary, skills), and the words left over become full-text keywords. Ranking uses `ts_rank_cd` over a weighted document (title and company first, then team, then description). Most recent sort uses keyset cursors, so pages never skip or repeat rows.
 
@@ -87,7 +113,7 @@ npm run dev            # API on http://localhost:4000/graphql, in-process Postgr
 npm run import         # pull real jobs into the database (needs internet)
 cd web && npm install && npm run dev   # web app on http://localhost:5173
 
-npm test               # 95 API tests (no database install needed)
+npm test               # 99 API tests (no database install needed)
 TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # same tests on a real server
 cd web && npm test     # component tests
 cd web && npm run e2e  # browser test against a running API and web app
@@ -97,11 +123,12 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 
 ## Tests
 
+- **Resume matching (4 tests):** which part of a posting is embedded, resume passages, that the real model puts related text closer than unrelated text, and an API test that a designer resume ranks designer jobs first, pages stay in order, only job seekers see a fit, and deleting the resume removes it.
 - **Visa sponsorship (3 tests):** employer-name normalization, merging legal entities, and API tests for the per-job record, the company breakdown and the sponsors filter.
 - **Freshness (4 tests):** age grading, reposts (same id reopened, or a new id for a closed role), talent-pool wording and the stale filter.
 - **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (14 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box and the sponsors filter.
+- **Web (15 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box, the sponsors filter, the resume fit and the best-match sort.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals
@@ -129,5 +156,6 @@ src/db.ts, migrations/        PostgreSQL and PGlite drivers, migrations, demo se
 src/server.ts, limits.ts      server, file route, depth, cost and rate limits
 web/src/                      React app (pages, components, GraphQL client)
 test/, web/test/, web/e2e/    tests
-scripts/                      import, benchmark, search eval
+scripts/                      import, benchmark, search and match evals, H-1B data build
+models/                       the open-source embedding model, downloaded by npm run model
 ```

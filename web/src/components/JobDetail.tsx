@@ -152,10 +152,16 @@ export function JobDetail({ id, onChange, full }: Props) {
         </section>
       )}
 
-      {isCandidate && job.skills.length > 0 && (
-        <section className="match-box">
+      {isCandidate && (job.skills.length > 0 || job.fit) && (
+        <section className="match-box" aria-label="How you match">
           <h2>How you match</h2>
-          <p className="muted small">{matched.length} of {job.skills.length} skills in this job appear in your profile or resume.</p>
+          {job.fit && (
+            <div className="fit-line">
+              <p><b>{job.fit.label}.</b> This job is in the top {job.fit.top}% of open jobs for your resume.</p>
+              {job.fit.reason && <blockquote className="quote">Closest part of your resume: “{job.fit.reason}”</blockquote>}
+            </div>
+          )}
+          {job.skills.length > 0 && <p className="muted small">{matched.length} of {job.skills.length} skills in this job appear in your profile or resume.</p>}
           <div className="skill-list">
             {matched.map((s) => <span key={s} className="skill have">✓ {s}</span>)}
             {job.missingSkills.map((s) => <span key={s} className="skill missing">{s}</span>)}

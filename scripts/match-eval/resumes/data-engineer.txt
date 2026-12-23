@@ -1,0 +1,13 @@
+# relevant: data engineer|analytics engineer|data platform|etl|data infrastructure
+Jordan Lee
+jordan@example.com | github.com/example
+EXPERIENCE
+Data Engineering Intern, Example Retail Co.
+- Built batch pipelines in Python and Apache Spark that load 40 million order rows a day into Snowflake.
+- Wrote Airflow DAGs with retries and data quality checks, cutting failed loads from weekly to rare.
+- Modeled sales data into star schema tables with dbt so analysts could query it in SQL.
+PROJECTS
+Streaming clickstream pipeline: Kafka topics consumed by Spark Structured Streaming into Delta Lake tables on S3.
+Built a change data capture job from PostgreSQL into a warehouse with Debezium.
+SKILLS
+Python, SQL, Spark, Airflow, dbt, Snowflake, Kafka, AWS S3, Docker

@@ -14,6 +14,7 @@ export interface Freshness { level: FreshnessLevel; label: string; detail?: stri
 export interface FamilySponsorship { category: Category; filings: number; entryLevel: number; medianWage?: number | null }
 export interface JobSponsorship { similar: FamilySponsorship; filings?: number; entryLevel?: number; fiscalYear?: number; employerNames?: string[]; summary?: string }
 export interface CompanySponsorship { fiscalYear: number; filings: number; entryLevel: number; topTitles: string[]; employerNames: string[]; families: FamilySponsorship[] }
+export interface JobFit { top: number; percentile: number; label: string; reason?: string | null }
 export interface Requirement { kind: string; label: string; quote?: string }
 export interface Eligibility { verdict: Verdict; summary: string; checks?: { kind: string; outcome: Outcome; message: string; quote: string }[] }
 export type Status = "APPLIED" | "INTERVIEW" | "OFFER" | "REJECTED";
@@ -22,7 +23,7 @@ export const STATUSES: Status[] = ["APPLIED", "INTERVIEW", "OFFER", "REJECTED"];
 export interface Company { id: string; name: string; slug: string; website?: string | null; about?: string; source?: string; openJobs?: number }
 export interface JobSummary {
   id: string; title: string; location: string; remote: boolean; level: Level; category: Category; salaryMin: number | null;
-  salaryMax: number | null; postedAt: string; easyApply: boolean; saved: boolean; matchScore: number | null;
+  salaryMax: number | null; postedAt: string; easyApply: boolean; saved: boolean; matchScore: number | null; fit?: JobFit | null;
   company: Company; myApplication: { id: string; status: Status; kind: string } | null;
   requirements: Requirement[]; eligibility: Eligibility | null; freshness: Freshness; sponsorship: JobSponsorship;
 }
@@ -140,7 +141,7 @@ export function subscribe<T>(query: string, token: string, onData: (data: T) => 
 
 // ---- Queries ----
 
-const SUMMARY = `id title location remote level category salaryMin salaryMax postedAt easyApply saved matchScore
+const SUMMARY = `id title location remote level category salaryMin salaryMax postedAt easyApply saved matchScore fit { top percentile label reason }
   company { id name slug } myApplication { id status kind } requirements { kind label } eligibility { verdict summary } freshness { level label } sponsorship { similar { category filings entryLevel } }`;
 export const JOB_FIELDS = `${SUMMARY} department employmentType applyUrl description skills missingSkills applicationCount status
   requirements { kind label quote } eligibility { verdict summary checks { kind outcome message quote } }

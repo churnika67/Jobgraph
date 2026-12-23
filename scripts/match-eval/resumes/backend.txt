@@ -1,0 +1,13 @@
+# relevant: back[- ]?end|infrastructure|platform engineer|distributed|site reliability|\bsre\b|server|systems engineer|api
+Alex Kim
+alex@example.com
+EXPERIENCE
+Backend Software Engineering Intern, Example Payments
+- Built REST and gRPC services in Go that process card authorizations, handling 2,000 requests per second.
+- Added idempotency keys and retries to the payment API so duplicate requests never double charge.
+- Moved services to Kubernetes with Helm charts, Prometheus metrics and alerts.
+PROJECTS
+Distributed key-value store in Go with Raft consensus and fault injection tests.
+Rate limiter service backed by Redis, load tested with k6.
+SKILLS
+Go, Java, PostgreSQL, Redis, Kafka, Kubernetes, Docker, gRPC, AWS, Terraform

@@ -12,10 +12,16 @@ FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=4000
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+# The ONNX runtime ships GPU and other-platform builds; this server runs on CPU only.
+RUN npm ci --omit=dev \
+ && cd node_modules/onnxruntime-node/bin/napi-v3 \
+ && rm -rf darwin win32 linux/x64/libonnxruntime_providers_cuda.so linux/x64/libonnxruntime_providers_tensorrt.so
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
 COPY data ./data
+COPY models ./models
+COPY scripts/fetch-model.mjs ./scripts/
+RUN node scripts/fetch-model.mjs
 USER node
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

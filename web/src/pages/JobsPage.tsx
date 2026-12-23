@@ -18,6 +18,7 @@ const PAY: [string, string][] = [["", "Any salary"], ["80000", "$80K+"], ["12000
 
 export function JobsPage() {
   const { token, me } = useSession();
+  const canRank = me?.role === "CANDIDATE" && !!me.resume;
   const [params, setParams] = useSearchParams();
   const [result, setResult] = useState<Result | null>(null);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -137,10 +138,11 @@ export function JobsPage() {
                 )}
               </>
             ) : <strong>Searching…</strong>}
-            {q && (
+            {(q || canRank) && (
               <select aria-label="Sort" value={params.get("sort") ?? ""} onChange={(e) => set("sort", e.target.value)}>
-                <option value="">Most relevant</option>
-                <option value="NEWEST">Most recent</option>
+                <option value="">{q ? "Most relevant" : "Most recent"}</option>
+                {q && <option value="NEWEST">Most recent</option>}
+                {canRank && <option value="BEST_MATCH">Best match for my resume</option>}
               </select>
             )}
           </div>

@@ -1,0 +1,12 @@
+# relevant: product manager|product management|product owner|\bapm\b|product lead
+Taylor Brooks
+taylor@example.com
+EXPERIENCE
+Associate Product Manager Intern, Example Health
+- Wrote product requirements for a patient scheduling feature, ran user interviews with 18 clinic staff.
+- Prioritized the roadmap with engineering and design, shipping the feature in two sprints.
+- Defined success metrics and ran an A/B test on onboarding that lifted activation by 9 percent.
+PROJECTS
+Led a student team that launched a campus marketplace app; owned the backlog and weekly releases.
+SKILLS
+Product strategy, roadmapping, user research, SQL, Amplitude, Jira, Figma, A/B testing
