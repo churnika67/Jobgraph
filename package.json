@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p .",
     "bench": "tsx scripts/bench.ts",
     "eval": "tsx scripts/eval-search.ts",
+    "import": "tsx scripts/import.ts",
     "build": "tsc -p tsconfig.build.json"
   },
   "keywords": [],
@@ -21,15 +22,20 @@
     "graphql": "^17.1.0",
     "graphql-depth-limit": "^1.1.0",
     "graphql-yoga": "^6.2.0",
+    "he": "^2.0.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
+    "sanitize-html": "^2.19.0",
+    "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/graphql-depth-limit": "^1.1.6",
+    "@types/he": "^1.2.3",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
+    "@types/sanitize-html": "^2.16.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

@@ -1,0 +1,23 @@
+name: Daily job refresh
+# The free API server sleeps when idle. Waking it once a day lets it pull new jobs
+# from the company career boards (it imports on start when the last import is over 20 hours old).
+on:
+  schedule:
+    - cron: "17 10 * * *"
+  workflow_dispatch:
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the API
+        run: |
+          for i in $(seq 1 12); do
+            curl -sf -m 30 https://jobgraph-api-ait0.onrender.com/graphql -H "content-type: application/json" -d "{\"query\":\"{ stats { openJobs } }\"}" && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: Report open jobs after the import
+        run: |
+          sleep 90
+          curl -s -m 30 https://jobgraph-api-ait0.onrender.com/graphql -H 'content-type: application/json' \
+            -d '{"query":"{ stats { openJobs companies lastImportAt } }"}'

@@ -1,29 +1,44 @@
 import { GraphQLError } from "graphql";
 import { z } from "zod";
+import * as he from "he";
 import type { DB } from "./db.js";
-import type { createLoaders } from "./loaders.js";
-import { signToken, verifyPassword } from "./auth.js";
+import type { AppRow, Loaders } from "./loaders.js";
+import { hashPassword, signToken, verifyPassword } from "./auth.js";
 import { parseWithRules } from "./search/rules.js";
-import type { JobFilter } from "./search/vocab.js";
+import type { JobFilter, Level } from "./search/vocab.js";
 import type { PubSub } from "./pubsub.js";
 import type { RateLimiter } from "./limits.js";
+import { categoryOf, extractSkills, levelFromTitle } from "./ingest/normalize.js";
+import { readResume, RESUME_MAX_BYTES } from "./resume.js";
 
 export type Context = {
   db: DB;
   userId: number | null;
-  loaders: ReturnType<typeof createLoaders>;
+  loaders: Loaders;
   pubsub: PubSub;
   rateLimiter: RateLimiter;
   llmParser: ((query: string) => Promise<JobFilter>) | undefined;
 };
 
-type JobRow = { id: number; company_id: number; title: string; location: string; remote: boolean; salary_min: number; salary_max: number; posted_at: string };
-type AppRow = { id: number; user_id: number; job_id: number; status: string; notes: string; applied_at: string };
-type UserRow = { id: number; name: string; email: string; password_hash: string; skills: string };
+/** Job columns for lists. The description and search vector are large, so they are loaded only when asked for. */
+const JOB_COLS = `jobs.id, jobs.company_id, jobs.title, jobs.location, jobs.remote, jobs.salary_min, jobs.salary_max, jobs.posted_at,
+  jobs.source, jobs.apply_url, jobs.department, jobs.level, jobs.category, jobs.employment_type, jobs.status, jobs.posted_by`;
+
+type JobRow = {
+  id: number; company_id: number; title: string; location: string; remote: boolean; salary_min: number | null; salary_max: number | null;
+  posted_at: string; source: string; apply_url: string | null; department: string; level: Level; employment_type: string;
+  status: string; posted_by: number | null; rank?: number;
+};
+type UserRow = {
+  id: number; name: string; email: string; password_hash: string; skills: string; role: "CANDIDATE" | "EMPLOYER";
+  company_id: number | null; headline: string; location: string; resume_text: string | null; resume_filename: string | null;
+  resume_updated_at: string | Date | null;
+};
+type NotificationRow = { id: number; user_id: number; kind: string; message: string; job_id: number | null; application_id: number | null; created_at: string | Date; read_at: string | Date | null };
 
 export const MAX_PAGE_SIZE = 50;
 
-/** Status changes a candidate can make. Final states cannot be reopened. */
+/** Status changes allowed on an application. Final states cannot be reopened. */
 const ALLOWED: Record<string, string[]> = {
   APPLIED: ["INTERVIEW", "REJECTED"],
   INTERVIEW: ["OFFER", "REJECTED"],
@@ -33,8 +48,8 @@ const ALLOWED: Record<string, string[]> = {
 
 const err = (message: string, code: string) => new GraphQLError(message, { extensions: { code } });
 
-function limit(ctx: Context, userId: number) {
-  if (!ctx.rateLimiter.take(userId)) throw err("Too many changes. Try again in a minute.", "RATE_LIMITED");
+function limit(ctx: Context, key: string | number) {
+  if (!ctx.rateLimiter.take(key)) throw err("Too many requests. Try again in a minute.", "RATE_LIMITED");
 }
 
 function requireUser(ctx: Context): number {
@@ -42,100 +57,271 @@ function requireUser(ctx: Context): number {
   return ctx.userId;
 }
 
-const encodeCursor = (id: number) => Buffer.from(`job:${id}`).toString("base64url");
-function decodeCursor(cursor: string): number {
-  const raw = Buffer.from(cursor, "base64url").toString();
-  const id = Number(raw.replace(/^job:/, ""));
-  if (!raw.startsWith("job:") || !Number.isInteger(id)) throw err("Invalid cursor.", "BAD_USER_INPUT");
-  return id;
+// The signed-in user's row, read once per request however many resolvers ask for it.
+const viewers = new WeakMap<Context, Promise<UserRow | undefined>>();
+async function viewer(ctx: Context): Promise<UserRow> {
+  const id = requireUser(ctx);
+  if (!viewers.has(ctx)) viewers.set(ctx, ctx.db.get<UserRow>("SELECT * FROM users WHERE id = ?", [id]));
+  const u = await viewers.get(ctx);
+  if (!u) throw err("Sign in to do this.", "UNAUTHENTICATED");
+  return u;
 }
+
+async function requireEmployer(ctx: Context): Promise<UserRow & { company_id: number }> {
+  const u = await viewer(ctx);
+  if (u.role !== "EMPLOYER" || u.company_id == null) throw err("Only employer accounts can do this.", "FORBIDDEN");
+  return u as UserRow & { company_id: number };
+}
+
+const toId = (id: string | number) => {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n < 1 || n > 2_147_483_647) throw err("Invalid id.", "BAD_USER_INPUT");
+  return n;
+};
+const iso = (d: string | Date | null) => (d == null ? null : d instanceof Date ? d.toISOString() : new Date(d).toISOString());
+
+// ---- Cursors -------------------------------------------------------------------------------------
+// NEWEST pages by (posted_at, id), so new jobs never shift later pages. RELEVANCE pages by offset.
+
+const b64 = (s: string) => Buffer.from(s).toString("base64url");
+function decodeCursor(cursor: string): { kind: "n"; day: string; id: number } | { kind: "o"; offset: number } {
+  const raw = Buffer.from(cursor, "base64url").toString();
+  let m = raw.match(/^n:(\d{4}-\d{2}-\d{2}):(\d+)$/);
+  if (m) return { kind: "n", day: m[1], id: Number(m[2]) };
+  m = raw.match(/^o:(\d+)$/);
+  if (m && Number(m[1]) <= 10_000) return { kind: "o", offset: Number(m[1]) };
+  throw err("Invalid cursor.", "BAD_USER_INPUT");
+}
+
+// ---- Job listing ---------------------------------------------------------------------------------
 
 const filterSchema = z
   .object({
+    keywords: z.string().max(200).nullish(),
     titleContains: z.string().max(100).nullish(),
     location: z.string().max(100).nullish(),
     remote: z.boolean().nullish(),
     minSalary: z.number().int().min(0).nullish(),
     skill: z.string().max(50).nullish(),
+    levels: z.array(z.enum(["INTERN", "ENTRY", "MID", "SENIOR", "MANAGER"])).max(5).nullish(),
+    categories: z.array(z.enum(["ENGINEERING", "DATA_AI", "PRODUCT", "DESIGN", "SALES_MARKETING", "OPERATIONS", "OTHER"])).max(7).nullish(),
+    company: z.string().max(100).nullish(),
+    easyApplyOnly: z.boolean().nullish(),
+    postedWithinDays: z.number().int().min(1).max(365).nullish(),
   })
   .nullish();
 
-async function pageJobs(db: DB, where: string[], params: unknown[], first: number, after?: string | null) {
+// Words that mean the same thing in job titles: "Data Scientist" should also find "Data Science Intern".
+const TITLE_SYNONYMS: Record<string, string> = {
+  scientist: "(scientist:A | science:A)",
+  engineer: "(engineer:A | engineering:A | developer:A)",
+  ml: "(ml:A | (machine:A <-> learning:A))",
+  ai: "(ai:A | (artificial:A <-> intelligence:A))",
+  backend: "(backend:A | (back:A <-> end:A))",
+};
+
+/** Turns "Backend Engineer" into a title-only full-text query: (backend:A | back:A <-> end:A) & (engineer:A | ...). */
+const titleQuery = (s: string) => {
+  const words = s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return words.length ? words.map((w) => TITLE_SYNONYMS[w] ?? `${w}:A`).join(" & ") : null;
+};
+
+type Where = { where: string[]; params: unknown[] };
+
+function buildWhere(f: NonNullable<z.infer<typeof filterSchema>>, base: Where): Where {
+  const { where, params } = { where: [...base.where], params: [...base.params] };
+  if (f.keywords?.trim()) { where.push("jobs.search @@ websearch_to_tsquery('english', ?)"); params.push(f.keywords); }
+  const tq = f.titleContains ? titleQuery(f.titleContains) : null;
+  if (tq) { where.push("jobs.search @@ to_tsquery('english', ?)"); params.push(tq); }
+  if (f.location) { where.push("jobs.location ILIKE ?"); params.push(`%${f.location.replace(/[%_\\]/g, "\\$&")}%`); }
+  if (f.remote != null) { where.push("jobs.remote = ?"); params.push(f.remote); }
+  if (f.minSalary != null) { where.push("jobs.salary_max >= ?"); params.push(f.minSalary); }
+  if (f.skill) { where.push("EXISTS (SELECT 1 FROM job_skills s WHERE s.job_id = jobs.id AND s.skill = ?)"); params.push(f.skill); }
+  if (f.levels?.length) { where.push("jobs.level = ANY(?::text[])"); params.push(f.levels); }
+  if (f.categories?.length) { where.push("jobs.category = ANY(?::text[])"); params.push(f.categories); }
+  if (f.company) { where.push("jobs.company_id = (SELECT id FROM companies WHERE slug = ?)"); params.push(f.company); }
+  if (f.easyApplyOnly) where.push("jobs.source = 'employer'");
+  if (f.postedWithinDays) { where.push("jobs.posted_at >= CURRENT_DATE - ?::int"); params.push(f.postedWithinDays); }
+  return { where, params };
+}
+
+async function pageJobs(db: DB, w: Where, sort: "NEWEST" | "RELEVANCE", keywords: string | null, first: number, after?: string | null) {
   if (first < 1 || first > MAX_PAGE_SIZE) throw err(`first must be between 1 and ${MAX_PAGE_SIZE}.`, "BAD_USER_INPUT");
-  const base = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const totalCount = (await db.get<{ n: number }>(`SELECT COUNT(*)::int AS n FROM jobs ${base}`, params))!.n;
-  const pageWhere = [...where];
-  const pageParams = [...params];
-  if (after) {
-    pageWhere.push("jobs.id > ?");
-    pageParams.push(decodeCursor(after));
+  const whereSql = (extra: string[] = []) => {
+    const all = [...w.where, ...extra];
+    return all.length ? `WHERE ${all.join(" AND ")}` : "";
+  };
+  const totalCount = (await db.get<{ n: number }>(`SELECT COUNT(*)::int AS n FROM jobs ${whereSql()}`, w.params))!.n;
+  const cursor = after ? decodeCursor(after) : null;
+  let rows: JobRow[];
+  let nextCursor: (r: JobRow, i: number) => string;
+  if (sort === "RELEVANCE" && keywords) {
+    const offset = cursor?.kind === "o" ? cursor.offset : 0;
+    rows = await db.all<JobRow>(
+      `SELECT ${JOB_COLS}, ts_rank_cd(jobs.search, websearch_to_tsquery('english', ?)) AS rank FROM jobs ${whereSql()}
+       ORDER BY rank DESC, jobs.posted_at DESC, jobs.id DESC LIMIT ? OFFSET ?`,
+      [keywords, ...w.params, first + 1, offset],
+    );
+    nextCursor = (_r, i) => b64(`o:${offset + i + 1}`);
+  } else {
+    const extra: string[] = [];
+    const params = [...w.params];
+    if (cursor?.kind === "n") {
+      extra.push("(jobs.posted_at, jobs.id) < (?::date, ?)");
+      params.push(cursor.day, cursor.id);
+    }
+    rows = await db.all<JobRow>(
+      `SELECT ${JOB_COLS} FROM jobs ${whereSql(extra)} ORDER BY jobs.posted_at DESC, jobs.id DESC LIMIT ?`,
+      [...params, first + 1],
+    );
+    nextCursor = (r) => b64(`n:${r.posted_at}:${r.id}`);
   }
-  const rows = await db.all<JobRow>(
-    `SELECT * FROM jobs ${pageWhere.length ? `WHERE ${pageWhere.join(" AND ")}` : ""} ORDER BY jobs.id LIMIT ?`,
-    [...pageParams, first + 1],
-  );
   const page = rows.slice(0, first);
   return {
-    edges: page.map((node) => ({ cursor: encodeCursor(node.id), node })),
-    pageInfo: { endCursor: page.length ? encodeCursor(page[page.length - 1].id) : null, hasNextPage: rows.length > first },
+    edges: page.map((node, i) => ({ cursor: nextCursor(node, i), node })),
+    pageInfo: { endCursor: page.length ? nextCursor(page[page.length - 1], page.length - 1) : null, hasNextPage: rows.length > first },
     totalCount,
   };
 }
 
-function listJobs(ctx: Context, rawFilter: unknown, first: number, after?: string | null) {
+function listJobs(ctx: Context, rawFilter: unknown, sort: "NEWEST" | "RELEVANCE" | null | undefined, first: number, after?: string | null) {
   const parsed = filterSchema.safeParse(rawFilter);
   if (!parsed.success) throw err(parsed.error.issues[0].message, "BAD_USER_INPUT");
   const f = parsed.data ?? {};
-  const where: string[] = [];
-  const params: unknown[] = [];
-  if (f.titleContains) { where.push("title ILIKE ?"); params.push(`%${f.titleContains}%`); }
-  if (f.location) { where.push("location = ?"); params.push(f.location); }
-  if (f.remote != null) { where.push("remote = ?"); params.push(f.remote); }
-  if (f.minSalary != null) { where.push("salary_max >= ?"); params.push(f.minSalary); }
-  if (f.skill) { where.push("EXISTS (SELECT 1 FROM job_skills s WHERE s.job_id = jobs.id AND s.skill = ?)"); params.push(f.skill); }
-  return pageJobs(ctx.db, where, params, first, after);
+  const w = buildWhere(f, { where: ["jobs.status = 'OPEN'"], params: [] });
+  const keywords = f.keywords?.trim() || null;
+  return pageJobs(ctx.db, w, sort ?? (keywords ? "RELEVANCE" : "NEWEST"), keywords, first, after);
 }
 
-const toId = (id: string) => {
-  const n = Number(id);
-  if (!Number.isInteger(n) || n < 1 || n > 2_147_483_647) throw err("Invalid id.", "BAD_USER_INPUT");
-  return n;
-};
+// ---- Applications and notifications ----------------------------------------------------------------
 
-async function getOwnedApplication(ctx: Context, id: string): Promise<AppRow> {
-  const userId = requireUser(ctx);
-  const app = await ctx.db.get<AppRow>("SELECT * FROM applications WHERE id = ?", [toId(id)]);
+async function getApplication(ctx: Context, id: string | number): Promise<AppRow & { company_id: number; job_title: string; job_status: string }> {
+  const app = await ctx.db.get<AppRow & { company_id: number; job_title: string; job_status: string }>(
+    `SELECT a.*, j.company_id, j.title AS job_title, j.status AS job_status FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?`,
+    [toId(id)],
+  );
   if (!app) throw err("Application not found.", "NOT_FOUND");
-  if (app.user_id !== userId) throw err("You can only change your own applications.", "FORBIDDEN");
   return app;
 }
+
+async function notify(ctx: Context, db: DB, userId: number, kind: string, message: string, jobId: number | null, applicationId: number | null) {
+  const n = await db.get<NotificationRow>(
+    "INSERT INTO notifications (user_id, kind, message, job_id, application_id) VALUES (?, ?, ?, ?, ?) RETURNING *",
+    [userId, kind, message, jobId, applicationId],
+  );
+  return () => ctx.pubsub.publish("notificationAdded", userId, n);
+}
+
+const STATUS_WORDS: Record<string, string> = { INTERVIEW: "moved you to the interview stage", OFFER: "made you an offer", REJECTED: "decided not to move forward" };
+
+// ---- Input validation ------------------------------------------------------------------------------
+
+const email = z.string().trim().toLowerCase().email("Enter a valid email address.").max(200);
+const signUpSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name.").max(100),
+  email,
+  password: z.string().min(8, "Use at least 8 characters for your password.").max(200),
+  role: z.enum(["CANDIDATE", "EMPLOYER"]),
+  companyName: z.string().trim().max(100).nullish(),
+});
+const profileSchema = z.object({
+  name: z.string().trim().min(1).max(100).nullish(),
+  headline: z.string().trim().max(200).nullish(),
+  location: z.string().trim().max(100).nullish(),
+  skills: z.array(z.string().trim().min(1).max(40)).max(40).nullish(),
+});
+const jobSchema = z
+  .object({
+    title: z.string().trim().min(3, "Enter a job title.").max(150),
+    location: z.string().trim().min(2, "Enter a location.").max(150),
+    remote: z.boolean(),
+    level: z.enum(["INTERN", "ENTRY", "MID", "SENIOR", "MANAGER"]),
+    employmentType: z.string().trim().max(50).default("Full-time"),
+    department: z.string().trim().max(100).default(""),
+    salaryMin: z.number().int().min(0).max(2_000_000).nullish(),
+    salaryMax: z.number().int().min(0).max(2_000_000).nullish(),
+    description: z.string().trim().min(50, "Write at least a few sentences about the role.").max(20_000),
+  })
+  .refine((j) => j.salaryMin == null || j.salaryMax == null || j.salaryMin <= j.salaryMax, "The minimum salary can't be above the maximum.");
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const r = schema.safeParse(value);
+  if (!r.success) throw err(r.error.issues[0].message, "BAD_USER_INPUT");
+  return r.data;
+}
+
+/** Plain text to safe HTML: paragraphs, and "- " lines as bullet lists. */
+function textToHtml(text: string): string {
+  return text
+    .split(/\n{2,}/)
+    .map((block) => {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const isBullet = (l: string) => /^[-*•]\s+/.test(l);
+      let html = "";
+      let para: string[] = [];
+      let list: string[] = [];
+      const flush = () => {
+        if (para.length) html += `<p>${para.map((l) => he.escape(l)).join("<br>")}</p>`;
+        if (list.length) html += `<ul>${list.map((l) => `<li>${he.escape(l.replace(/^[-*•]\s+/, ""))}</li>`).join("")}</ul>`;
+        para = [];
+        list = [];
+      };
+      for (const l of lines) {
+        if (isBullet(l)) { if (para.length) { const p = para; para = []; html += `<p>${p.map((x) => he.escape(x)).join("<br>")}</p>`; } list.push(l); }
+        else { if (list.length) flush(); para.push(l); }
+      }
+      flush();
+      return html;
+    })
+    .join("");
+}
+
+function slugify(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "company";
+}
+
+// ---- Resolvers ---------------------------------------------------------------------------------------
 
 export const resolvers = {
   Query: {
     me: async (_: unknown, __: unknown, ctx: Context) =>
       ctx.userId == null ? null : ((await ctx.db.get("SELECT * FROM users WHERE id = ?", [ctx.userId])) ?? null),
-    job: async (_: unknown, { id }: { id: string }, ctx: Context) => (await ctx.db.get("SELECT * FROM jobs WHERE id = ?", [toId(id)])) ?? null,
-    jobs: (_: unknown, args: { filter?: unknown; first: number; after?: string | null }, ctx: Context) =>
-      listJobs(ctx, args.filter, args.first, args.after),
-    searchJobs: async (_: unknown, args: { query: string; first: number; after?: string | null }, ctx: Context) => {
+    job: async (_: unknown, { id }: { id: string }, ctx: Context) =>
+      (await ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(id)])) ?? null,
+    jobs: (_: unknown, args: { filter?: unknown; sort?: "NEWEST" | "RELEVANCE"; first: number; after?: string | null }, ctx: Context) =>
+      listJobs(ctx, args.filter, args.sort, args.first, args.after),
+    searchJobs: async (
+      _: unknown,
+      args: { query: string; filter?: JobFilter | null; sort?: "NEWEST" | "RELEVANCE" | null; first: number; after?: string | null },
+      ctx: Context,
+    ) => {
       const query = args.query.trim();
-      if (!query || query.length > 300) throw err("Search must be 1 to 300 characters.", "BAD_USER_INPUT");
+      if (query.length > 300) throw err("Search must be 300 characters or fewer.", "BAD_USER_INPUT");
       let parser = "rules";
-      let filter: JobFilter;
-      if (ctx.llmParser) {
-        try {
-          filter = await ctx.llmParser(query);
-          parser = "llm";
-        } catch {
-          filter = parseWithRules(query);
-          parser = "rules-fallback";
-        }
-      } else {
-        filter = parseWithRules(query);
+      let parsed: JobFilter = {};
+      if (query) {
+        if (ctx.llmParser) {
+          try {
+            parsed = await ctx.llmParser(query);
+            parser = "llm";
+          } catch {
+            parsed = parseWithRules(query);
+            parser = "rules-fallback";
+          }
+        } else parsed = parseWithRules(query);
       }
-      return { parser, filter, jobs: await listJobs(ctx, filter, args.first, args.after) };
+      // Filters the user picked in the UI win over what the sentence said.
+      const explicit = Object.fromEntries(Object.entries(args.filter ?? {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
+      const filter = { ...parsed, ...explicit };
+      return { parser, filter: parsed, jobs: await listJobs(ctx, filter, args.sort, args.first, args.after) };
     },
-    companies: (_: unknown, __: unknown, ctx: Context) => ctx.db.all("SELECT * FROM companies ORDER BY name"),
+    companies: (_: unknown, __: unknown, ctx: Context) =>
+      ctx.db.all(
+        `SELECT c.id, c.name, c.slug, c.website, c.about, c.source FROM companies c
+         ORDER BY (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id AND j.status = 'OPEN') DESC, c.name LIMIT 100`,
+      ),
+    company: async (_: unknown, { slug }: { slug: string }, ctx: Context) =>
+      (await ctx.db.get("SELECT id, name, slug, website, about, source FROM companies WHERE slug = ?", [slug])) ?? null,
     pipeline: async (_: unknown, __: unknown, ctx: Context) => {
       const userId = requireUser(ctx);
       const rows = await ctx.db.all<{ status: string; n: number }>(
@@ -143,48 +329,217 @@ export const resolvers = {
       const by = new Map(rows.map((r) => [r.status, r.n]));
       return Object.keys(ALLOWED).map((status) => ({ status, count: by.get(status) ?? 0 }));
     },
+    notifications: (_: unknown, { first }: { first: number }, ctx: Context) => {
+      const userId = requireUser(ctx);
+      if (first < 1 || first > MAX_PAGE_SIZE) throw err(`first must be between 1 and ${MAX_PAGE_SIZE}.`, "BAD_USER_INPUT");
+      return ctx.db.all("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", [userId, first]);
+    },
+    stats: async (_: unknown, __: unknown, ctx: Context) => {
+      const r = await ctx.db.get<{ open_jobs: number; companies: number; last: string | Date | null }>(
+        `SELECT (SELECT COUNT(*)::int FROM jobs WHERE status = 'OPEN') AS open_jobs,
+                (SELECT COUNT(DISTINCT company_id)::int FROM jobs WHERE status = 'OPEN') AS companies,
+                (SELECT MAX(finished_at) FROM import_runs) AS last`,
+      );
+      return { openJobs: r!.open_jobs, companies: r!.companies, lastImportAt: iso(r!.last) };
+    },
+    myJobs: async (_: unknown, __: unknown, ctx: Context) => {
+      const me = await requireEmployer(ctx);
+      return ctx.db.all(`SELECT ${JOB_COLS} FROM jobs WHERE company_id = ? ORDER BY status DESC, posted_at DESC, id DESC`, [me.company_id]);
+    },
+    applicants: async (_: unknown, { jobId, status }: { jobId: string; status?: string }, ctx: Context) => {
+      const me = await requireEmployer(ctx);
+      const job = await ctx.db.get<{ company_id: number }>("SELECT company_id FROM jobs WHERE id = ?", [toId(jobId)]);
+      if (!job) throw err("Job not found.", "NOT_FOUND");
+      if (job.company_id !== me.company_id) throw err("You can only see applicants to your own company's jobs.", "FORBIDDEN");
+      return status
+        ? ctx.db.all("SELECT * FROM applications WHERE job_id = ? AND status = ? ORDER BY applied_at DESC, id DESC", [toId(jobId), status])
+        : ctx.db.all("SELECT * FROM applications WHERE job_id = ? ORDER BY applied_at DESC, id DESC", [toId(jobId)]);
+    },
   },
 
   Mutation: {
-    login: async (_: unknown, { email, password }: { email: string; password: string }, ctx: Context) => {
-      const user = await ctx.db.get<UserRow>("SELECT * FROM users WHERE email = ?", [email.trim().toLowerCase()]);
+    signUp: async (_: unknown, { input }: { input: unknown }, ctx: Context) => {
+      const i = parse(signUpSchema, input);
+      limit(ctx, `signup:${i.email}`);
+      return ctx.db.tx(async (t) => {
+        if (await t.get("SELECT 1 FROM users WHERE email = ?", [i.email]))
+          throw err("An account with this email already exists. Sign in instead.", "BAD_USER_INPUT");
+        let companyId: number | null = null;
+        if (i.role === "EMPLOYER") {
+          if (!i.companyName) throw err("Enter the company you hire for.", "BAD_USER_INPUT");
+          const clash = await t.get("SELECT 1 FROM companies WHERE lower(name) = lower(?) AND source <> 'employer'", [i.companyName]);
+          if (clash) throw err("That company's jobs are imported from its own careers site, so it can't be claimed here.", "BAD_USER_INPUT");
+          const existing = await t.get<{ id: number }>("SELECT id FROM companies WHERE lower(name) = lower(?) AND source = 'employer'", [i.companyName]);
+          if (existing) companyId = existing.id;
+          else {
+            let slug = slugify(i.companyName);
+            if (await t.get("SELECT 1 FROM companies WHERE slug = ?", [slug])) slug = `${slug}-${Date.now().toString(36)}`;
+            companyId = (await t.get<{ id: number }>(
+              "INSERT INTO companies (name, slug, source) VALUES (?, ?, 'employer') RETURNING id", [i.companyName, slug]))!.id;
+          }
+        }
+        const user = (await t.get<UserRow>(
+          "INSERT INTO users (name, email, password_hash, role, company_id) VALUES (?, ?, ?, ?, ?) RETURNING *",
+          [i.name, i.email, hashPassword(i.password), i.role, companyId],
+        ))!;
+        return { token: signToken(user.id), user };
+      });
+    },
+    login: async (_: unknown, { email: rawEmail, password }: { email: string; password: string }, ctx: Context) => {
+      const e = rawEmail.trim().toLowerCase();
+      limit(ctx, `login:${e}`);
+      const user = await ctx.db.get<UserRow>("SELECT * FROM users WHERE email = ?", [e]);
       if (!user || !verifyPassword(password, user.password_hash)) throw err("Wrong email or password.", "UNAUTHENTICATED");
       return { token: signToken(user.id), user };
     },
-    applyToJob: async (_: unknown, { jobId, notes }: { jobId: string; notes?: string | null }, ctx: Context) => {
+    updateProfile: async (_: unknown, { input }: { input: unknown }, ctx: Context) => {
+      const userId = requireUser(ctx);
+      const i = parse(profileSchema, input);
+      return ctx.db.get(
+        `UPDATE users SET name = COALESCE(?, name), headline = COALESCE(?, headline), location = COALESCE(?, location),
+           skills = COALESCE(?, skills) WHERE id = ? RETURNING *`,
+        [i.name ?? null, i.headline ?? null, i.location ?? null, i.skills ? [...new Set(i.skills)].join(",") : null, userId],
+      );
+    },
+    uploadResume: async (_: unknown, { file }: { file: File }, ctx: Context) => {
       const userId = requireUser(ctx);
       limit(ctx, userId);
-      if (notes && notes.length > 1000) throw err("Notes must be 1,000 characters or fewer.", "BAD_USER_INPUT");
-      const job = await ctx.db.get("SELECT id FROM jobs WHERE id = ?", [toId(jobId)]);
-      if (!job) throw err("Job not found.", "NOT_FOUND");
-      // The UNIQUE (user_id, job_id) constraint decides duplicates, so two clicks at once can't both apply.
-      const created = await ctx.db.get<AppRow>(
-        `INSERT INTO applications (user_id, job_id, status, notes, applied_at) VALUES (?, ?, 'APPLIED', ?, CURRENT_DATE)
-         ON CONFLICT (user_id, job_id) DO NOTHING RETURNING *`,
-        [userId, toId(jobId), notes ?? ""],
+      if (file.size > RESUME_MAX_BYTES) throw err("Resumes can be up to 2 MB.", "BAD_USER_INPUT");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = await readResume(bytes, file.name).catch((e: Error) => { throw err(e.message, "BAD_USER_INPUT"); });
+      return ctx.db.get(
+        "UPDATE users SET resume_file = ?, resume_filename = ?, resume_text = ?, resume_updated_at = now() WHERE id = ? RETURNING *",
+        [Buffer.from(bytes), file.name.slice(0, 200), text, userId],
       );
-      if (!created) throw err("You already applied to this job.", "BAD_USER_INPUT");
-      ctx.pubsub.publish("applicationUpdated", userId, created);
+    },
+    deleteResume: (_: unknown, __: unknown, ctx: Context) =>
+      ctx.db.get(
+        "UPDATE users SET resume_file = NULL, resume_filename = NULL, resume_text = NULL, resume_updated_at = NULL WHERE id = ? RETURNING *",
+        [requireUser(ctx)],
+      ),
+    saveJob: async (_: unknown, { jobId }: { jobId: string }, ctx: Context) => {
+      const userId = requireUser(ctx);
+      const job = await ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(jobId)]);
+      if (!job) throw err("Job not found.", "NOT_FOUND");
+      await ctx.db.run("INSERT INTO saved_jobs (user_id, job_id) VALUES (?, ?) ON CONFLICT DO NOTHING", [userId, toId(jobId)]);
+      ctx.loaders.saved.clear(toId(jobId));
+      return job;
+    },
+    unsaveJob: async (_: unknown, { jobId }: { jobId: string }, ctx: Context) => {
+      const userId = requireUser(ctx);
+      const job = await ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(jobId)]);
+      if (!job) throw err("Job not found.", "NOT_FOUND");
+      await ctx.db.run("DELETE FROM saved_jobs WHERE user_id = ? AND job_id = ?", [userId, toId(jobId)]);
+      ctx.loaders.saved.clear(toId(jobId));
+      return job;
+    },
+    applyToJob: async (_: unknown, { jobId, notes }: { jobId: string; notes?: string | null }, ctx: Context) => {
+      const me = await viewer(ctx);
+      limit(ctx, me.id);
+      if (me.role !== "CANDIDATE") throw err("Switch to a job seeker account to apply.", "FORBIDDEN");
+      if (notes && notes.length > 2000) throw err("Your note must be 2,000 characters or fewer.", "BAD_USER_INPUT");
+      const job = await ctx.db.get<JobRow>(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(jobId)]);
+      if (!job) throw err("Job not found.", "NOT_FOUND");
+      if (job.status !== "OPEN") throw err("This job is no longer accepting applications.", "BAD_USER_INPUT");
+      if (job.source !== "employer") throw err("Apply for this job on the company's site, then track it here.", "BAD_USER_INPUT");
+      if (!me.resume_filename) throw err("Upload your resume before you apply.", "BAD_USER_INPUT");
+      const after: (() => void)[] = [];
+      const created = await ctx.db.tx(async (t) => {
+        // The UNIQUE (user_id, job_id) constraint decides duplicates, so two clicks at once can't both apply.
+        const app = await t.get<AppRow>(
+          `INSERT INTO applications (user_id, job_id, status, kind, notes, applied_at) VALUES (?, ?, 'APPLIED', 'EASY_APPLY', ?, CURRENT_DATE)
+           ON CONFLICT (user_id, job_id) DO NOTHING RETURNING *`,
+          [me.id, job.id, notes ?? ""],
+        );
+        if (!app) throw err("You already applied to this job.", "BAD_USER_INPUT");
+        const employers = await t.all<{ id: number }>("SELECT id FROM users WHERE company_id = ? AND role = 'EMPLOYER'", [job.company_id]);
+        for (const e of employers) after.push(await notify(ctx, t, e.id, "NEW_APPLICANT", `${me.name} applied to ${job.title}.`, job.id, app.id));
+        return app;
+      });
+      after.forEach((f) => f());
+      ctx.pubsub.publish("applicationUpdated", me.id, created);
+      return created;
+    },
+    trackApplication: async (_: unknown, { jobId, notes }: { jobId: string; notes?: string | null }, ctx: Context) => {
+      const me = await viewer(ctx);
+      limit(ctx, me.id);
+      if (notes && notes.length > 2000) throw err("Your note must be 2,000 characters or fewer.", "BAD_USER_INPUT");
+      const job = await ctx.db.get<JobRow>(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [toId(jobId)]);
+      if (!job) throw err("Job not found.", "NOT_FOUND");
+      if (job.source === "employer") throw err("This job takes applications on JobGraph. Use Easy Apply instead.", "BAD_USER_INPUT");
+      const created = await ctx.db.get<AppRow>(
+        `INSERT INTO applications (user_id, job_id, status, kind, notes, applied_at) VALUES (?, ?, 'APPLIED', 'TRACKED', ?, CURRENT_DATE)
+         ON CONFLICT (user_id, job_id) DO NOTHING RETURNING *`,
+        [me.id, job.id, notes ?? ""],
+      );
+      if (!created) throw err("You're already tracking this job.", "BAD_USER_INPUT");
+      ctx.pubsub.publish("applicationUpdated", me.id, created);
       return created;
     },
     updateApplicationStatus: async (_: unknown, { id, status }: { id: string; status: string }, ctx: Context) => {
-      const app = await getOwnedApplication(ctx, id);
-      limit(ctx, app.user_id);
+      const me = await viewer(ctx);
+      const app = await getApplication(ctx, id);
+      // Tracked applications belong to the candidate. Easy Apply decisions belong to the hiring company.
+      if (app.kind === "TRACKED" && app.user_id !== me.id) throw err("You can only change your own applications.", "FORBIDDEN");
+      if (app.kind === "EASY_APPLY" && !(me.role === "EMPLOYER" && me.company_id === app.company_id))
+        throw err(app.user_id === me.id ? "The employer updates this application. You can withdraw it." : "You can only change your own applications.", "FORBIDDEN");
+      limit(ctx, me.id);
       if (!ALLOWED[app.status].includes(status))
         throw err(`Cannot move an application from ${app.status} to ${status}.`, "BAD_USER_INPUT");
-      // Only update if the status is still the one we checked, so two racing moves can't both win.
-      const updated = await ctx.db.get<AppRow>(
-        "UPDATE applications SET status = ? WHERE id = ? AND status = ? RETURNING *", [status, app.id, app.status]);
-      if (!updated) throw err("This application changed in the meantime. Refresh and try again.", "BAD_USER_INPUT");
+      const after: (() => void)[] = [];
+      const updated = await ctx.db.tx(async (t) => {
+        // Only update if the status is still the one we checked, so two racing moves can't both win.
+        const row = await t.get<AppRow>(
+          "UPDATE applications SET status = ?, updated_at = now() WHERE id = ? AND status = ? RETURNING *", [status, app.id, app.status]);
+        if (!row) throw err("This application changed in the meantime. Refresh and try again.", "BAD_USER_INPUT");
+        if (app.kind === "EASY_APPLY") {
+          const company = (await t.get<{ name: string }>("SELECT name FROM companies WHERE id = ?", [app.company_id]))!;
+          after.push(await notify(ctx, t, app.user_id, "STATUS_CHANGED", `${company.name} ${STATUS_WORDS[status]} for ${app.job_title}.`, app.job_id, app.id));
+        }
+        return row;
+      });
+      after.forEach((f) => f());
       ctx.pubsub.publish("applicationUpdated", app.user_id, updated);
       return updated;
     },
     withdrawApplication: async (_: unknown, { id }: { id: string }, ctx: Context) => {
-      const app = await getOwnedApplication(ctx, id);
-      limit(ctx, app.user_id);
+      const userId = requireUser(ctx);
+      const app = await getApplication(ctx, id);
+      if (app.user_id !== userId) throw err("You can only change your own applications.", "FORBIDDEN");
+      limit(ctx, userId);
       await ctx.db.run("DELETE FROM applications WHERE id = ?", [app.id]);
       return true;
     },
+    postJob: async (_: unknown, { input }: { input: unknown }, ctx: Context) => {
+      const me = await requireEmployer(ctx);
+      limit(ctx, me.id);
+      const j = parse(jobSchema, input);
+      const html = textToHtml(j.description);
+      return ctx.db.tx(async (t) => {
+        const job = (await t.get<JobRow>(
+          `INSERT INTO jobs (company_id, company_name, title, location, remote, level, employment_type, department, salary_min, salary_max,
+             posted_at, source, description_html, description_text, posted_by, category)
+           VALUES (?, (SELECT name FROM companies WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, 'employer', ?, ?, ?, ?) RETURNING ${JOB_COLS.replace(/jobs\./g, "")}`,
+          [me.company_id, me.company_id, j.title, j.location, j.remote, j.level ?? levelFromTitle(j.title), j.employmentType, j.department,
+            j.salaryMin ?? null, j.salaryMax ?? null, html, j.description, me.id, categoryOf(j.title, j.department)],
+        ))!;
+        const skills = extractSkills(j.title, j.description);
+        if (skills.length)
+          await t.run(`INSERT INTO job_skills (job_id, skill) VALUES ${skills.map(() => "(?, ?)").join(", ")}`, skills.flatMap((s) => [job.id, s]));
+        return job;
+      });
+    },
+    closeJob: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+      const me = await requireEmployer(ctx);
+      const job = await ctx.db.get<JobRow>(
+        `UPDATE jobs SET status = 'CLOSED', updated_at = now() WHERE id = ? AND company_id = ? AND source = 'employer' RETURNING ${JOB_COLS.replace(/jobs\./g, "")}`,
+        [toId(id), me.company_id],
+      );
+      if (!job) throw err("Job not found among your company's jobs.", "NOT_FOUND");
+      return job;
+    },
+    markNotificationsRead: (_: unknown, __: unknown, ctx: Context) =>
+      ctx.db.run("UPDATE notifications SET read_at = now() WHERE user_id = ? AND read_at IS NULL", [requireUser(ctx)]),
   },
 
   Subscription: {
@@ -193,44 +548,101 @@ export const resolvers = {
       subscribe: (_: unknown, __: unknown, ctx: Context) => ctx.pubsub.subscribe("applicationUpdated", requireUser(ctx)),
       resolve: (payload: AppRow) => payload,
     },
-  },
-
-  User: {
-    skills: (u: UserRow) => (u.skills ? u.skills.split(",") : []),
-    applications: (u: UserRow, { status }: { status?: string }, ctx: Context) => {
-      if (ctx.userId !== u.id) throw err("You can only see your own applications.", "FORBIDDEN");
-      return status
-        ? ctx.db.all("SELECT * FROM applications WHERE user_id = ? AND status = ? ORDER BY applied_at DESC, id", [u.id, status])
-        : ctx.db.all("SELECT * FROM applications WHERE user_id = ? ORDER BY applied_at DESC, id", [u.id]);
+    notificationAdded: {
+      subscribe: (_: unknown, __: unknown, ctx: Context) => ctx.pubsub.subscribe("notificationAdded", requireUser(ctx)),
+      resolve: (payload: NotificationRow) => payload,
     },
   },
 
+  User: {
+    email: (u: UserRow, _: unknown, ctx: Context) => {
+      if (ctx.userId !== u.id) throw err("You can only see your own email.", "FORBIDDEN");
+      return u.email;
+    },
+    skills: (u: UserRow) => (u.skills ? u.skills.split(",") : []),
+    company: (u: UserRow, _: unknown, ctx: Context) => (u.company_id ? ctx.loaders.company.load(u.company_id) : null),
+    resume: (u: UserRow) =>
+      u.resume_filename
+        ? { filename: u.resume_filename, updatedAt: iso(u.resume_updated_at), skills: extractSkills("", u.resume_text ?? ""), downloadPath: `/files/resume/${u.id}` }
+        : null,
+    applications: (u: UserRow, { status }: { status?: string }, ctx: Context) => {
+      if (ctx.userId !== u.id) throw err("You can only see your own applications.", "FORBIDDEN");
+      return status
+        ? ctx.db.all("SELECT * FROM applications WHERE user_id = ? AND status = ? ORDER BY updated_at DESC, id DESC", [u.id, status])
+        : ctx.db.all("SELECT * FROM applications WHERE user_id = ? ORDER BY updated_at DESC, id DESC", [u.id]);
+    },
+    savedJobs: (u: UserRow, _: unknown, ctx: Context) => {
+      if (ctx.userId !== u.id) throw err("You can only see your own saved jobs.", "FORBIDDEN");
+      return ctx.db.all(
+        `SELECT ${JOB_COLS} FROM saved_jobs s JOIN jobs ON jobs.id = s.job_id WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 200`, [u.id]);
+    },
+    unreadNotifications: async (u: UserRow, _: unknown, ctx: Context) =>
+      ctx.userId !== u.id ? 0 : (await ctx.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = ? AND read_at IS NULL", [u.id]))!.n,
+  },
+
   Company: {
-    hqCity: (c: { hq_city: string }) => c.hq_city,
+    openJobs: (c: { id: number }, _: unknown, ctx: Context) => ctx.loaders.openJobs.load(c.id),
     jobs: (c: { id: number }, args: { first: number; after?: string | null }, ctx: Context) =>
-      pageJobs(ctx.db, ["company_id = ?"], [c.id], args.first, args.after),
+      pageJobs(ctx.db, { where: ["jobs.status = 'OPEN'", "jobs.company_id = ?"], params: [c.id] }, "NEWEST", null, args.first, args.after),
   },
 
   Job: {
-    remote: (j: JobRow) => j.remote,
     salaryMin: (j: JobRow) => j.salary_min,
     salaryMax: (j: JobRow) => j.salary_max,
     postedAt: (j: JobRow) => j.posted_at,
+    department: (j: JobRow) => j.department,
+    employmentType: (j: JobRow) => j.employment_type,
+    easyApply: (j: JobRow) => j.source === "employer",
+    applyUrl: (j: JobRow) => j.apply_url,
     company: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.company.load(j.company_id),
     skills: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.skills.load(j.id),
+    description: async (j: JobRow, _: unknown, ctx: Context) => (await ctx.loaders.description.load(j.id)).html,
+    snippet: async (j: JobRow, _: unknown, ctx: Context) => {
+      const text = (await ctx.loaders.description.load(j.id)).text.replace(/\s+/g, " ").trim();
+      return text.length > 220 ? `${text.slice(0, 217).replace(/\s\S*$/, "")}...` : text;
+    },
     applicationCount: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.applicationCount.load(j.id),
-    myStatus: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.myStatus.load(j.id),
+    saved: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.saved.load(j.id),
+    myApplication: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.myApplication.load(j.id),
     matchScore: async (j: JobRow, _: unknown, ctx: Context) => {
       if (ctx.userId == null) return null;
-      const mine = await ctx.loaders.userSkills.load(ctx.userId);
-      const needed = await ctx.loaders.skills.load(j.id);
-      if (!needed.length) return 0;
+      const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
+      if (!needed.length) return null;
       return Math.round((needed.filter((s) => mine.has(s)).length / needed.length) * 100) / 100;
+    },
+    missingSkills: async (j: JobRow, _: unknown, ctx: Context) => {
+      if (ctx.userId == null) return [];
+      const [mine, needed] = await Promise.all([ctx.loaders.userSkills.load(ctx.userId), ctx.loaders.skills.load(j.id)]);
+      return needed.filter((s) => !mine.has(s));
     },
   },
 
   Application: {
     appliedAt: (a: AppRow) => a.applied_at,
-    job: (a: AppRow, _: unknown, ctx: Context) => ctx.db.get("SELECT * FROM jobs WHERE id = ?", [a.job_id]),
+    updatedAt: (a: AppRow) => iso(a.updated_at),
+    job: (a: AppRow, _: unknown, ctx: Context) => ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [a.job_id]),
+    candidate: async (a: AppRow, _: unknown, ctx: Context) => {
+      const me = await viewer(ctx);
+      if (me.id !== a.user_id) {
+        const job = await ctx.db.get<{ company_id: number }>("SELECT company_id FROM jobs WHERE id = ?", [a.job_id]);
+        if (!(me.role === "EMPLOYER" && me.company_id === job?.company_id && a.kind === "EASY_APPLY"))
+          throw err("Only the hiring company can see this candidate.", "FORBIDDEN");
+      }
+      return ctx.db.get("SELECT * FROM users WHERE id = ?", [a.user_id]);
+    },
+  },
+
+  Candidate: {
+    skills: (u: UserRow) => [...new Set([...(u.skills ? u.skills.split(",") : []), ...extractSkills("", u.resume_text ?? "")])],
+    hasResume: (u: UserRow) => !!u.resume_filename,
+    resumeText: (u: UserRow) => u.resume_text,
+  },
+
+  Notification: {
+    createdAt: (n: NotificationRow) => iso(n.created_at),
+    read: (n: NotificationRow) => n.read_at != null,
+    job: (n: NotificationRow, _: unknown, ctx: Context) => (n.job_id ? ctx.db.get(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`, [n.job_id]) : null),
+    application: (n: NotificationRow, _: unknown, ctx: Context) =>
+      n.application_id ? ctx.db.get("SELECT * FROM applications WHERE id = ?", [n.application_id]) : null,
   },
 };

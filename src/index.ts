@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { openDb, seed } from "./db.js";
 import { buildServer } from "./server.js";
+import { importDue, importJobs } from "./ingest/run.js";
 
 if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
   console.error("JWT_SECRET must be set in production.");
@@ -10,14 +11,33 @@ if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
 // DATABASE_URL points at PostgreSQL (for example Neon). Without it, an in-process PostgreSQL
 // (PGlite) is used, in memory or in PGLITE_DIR, so the app runs with no setup.
 const db = await openDb();
-const { n } = (await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM jobs"))!;
+const { n } = (await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM users"))!;
 if (n === 0 && process.env.SEED !== "0") {
   await seed(db);
-  console.log("Seeded demo data.");
+  console.log("Created the demo accounts and demo employer.");
 }
 
-// Plain-English search uses the free rules parser. An LLM parser can be plugged in through
-// buildServer's llmParser option; it falls back to the rules parser if a call fails.
+// Real jobs: import from the company boards when the last import is more than 20 hours old.
+// Checked at start-up and every hour while the server is awake. IMPORT=0 turns it off.
+let importing = false;
+async function refreshJobs() {
+  if (importing || process.env.IMPORT === "0") return;
+  importing = true;
+  try {
+    if (await importDue(db)) {
+      const r = await importJobs(db);
+      console.log(`Imported jobs: ${r.boards} boards, ${r.seen} seen, ${r.inserted} new, ${r.updated} changed, ${r.closed} closed.`);
+      if (r.errors.length) console.log(`Import errors: ${r.errors.join("; ")}`);
+    }
+  } catch (e) {
+    console.error("Job import failed:", e);
+  } finally {
+    importing = false;
+  }
+}
+setTimeout(refreshJobs, 5_000);
+setInterval(refreshJobs, 60 * 60 * 1000).unref();
+
 const port = Number(process.env.PORT ?? 4000);
 const server = createServer(buildServer(db)).listen(port, () => {
   console.log(`JobGraph API on http://localhost:${port}/graphql (${process.env.DATABASE_URL ? "PostgreSQL" : "PGlite"})`);

@@ -15,7 +15,7 @@ export function verifyPassword(password: string, stored: string): boolean {
 }
 
 export function signToken(userId: number): string {
-  return jwt.sign({ sub: String(userId) }, SECRET, { expiresIn: "1h" });
+  return jwt.sign({ sub: String(userId) }, SECRET, { expiresIn: "7d" });
 }
 
 /** Returns the user id from a "Bearer <token>" header, or null if missing or invalid. */

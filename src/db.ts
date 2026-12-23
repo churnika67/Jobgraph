@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import pg from "pg";
 import { PGlite, type PGliteInterface } from "@electric-sql/pglite";
 import { hashPassword } from "./auth.js";
+import { categoryOf, extractSkills } from "./ingest/normalize.js";
 
 /**
  * The one database interface the app uses. Two drivers implement it:
@@ -99,8 +100,9 @@ export async function openPGlite(dataDir?: string, from?: PGliteInterface): Prom
 function wrapPGlite(lite: PGliteInterface): DB & { lite: PGliteInterface } {
   const counter = { n: 0 };
   type Q = { query: PGliteInterface["query"]; exec: PGliteInterface["exec"] };
+  // Parsers are passed on every query because a cloned PGlite does not keep the ones it was created with.
   const runOn = (c: Q): Runner => async (sql, params) => {
-    const r = await c.query(sql, params);
+    const r = await c.query(sql, params, { parsers: { [DATE_OID]: (v: string) => v } });
     return { rows: r.rows, changed: r.affectedRows ?? 0 };
   };
   const tx: DB["tx"] = (fn) =>
@@ -140,64 +142,64 @@ export async function migrate(db: DB): Promise<string[]> {
   return applied;
 }
 
-/** Small deterministic PRNG so every seed run produces the same data. */
-function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-const INDUSTRIES = ["Fintech", "Healthcare", "E-commerce", "AI Infrastructure", "Logistics", "Media"];
-const CITIES = ["New York", "San Francisco", "Seattle", "Austin", "Boston", "Chicago"];
-const TITLES = ["Software Engineer", "Data Engineer", "ML Engineer", "Backend Engineer", "Full Stack Engineer", "Data Scientist", "AI Engineer"];
-const SKILLS = ["Python", "TypeScript", "React", "Node.js", "SQL", "GraphQL", "AWS", "Docker", "Kubernetes", "Java", "Spark", "PyTorch", "LLMs", "RAG", "PostgreSQL", "Kafka"];
-const STATUSES = ["APPLIED", "INTERVIEW", "OFFER", "REJECTED"];
-
 export const DEMO_PASSWORD = "demo-password";
 
-/** Inserts rows in one multi-row statement. */
-async function insertMany(db: DB, head: string, rows: unknown[][], tail = "") {
-  if (!rows.length) return;
-  const one = `(${rows[0].map(() => "?").join(", ")})`;
-  await db.run(`${head} VALUES ${rows.map(() => one).join(", ")} ${tail}`, rows.flat());
-}
+const DEMO_RESUME = `Alex Rivera
+Software engineer, recent computer science graduate. alex@example.com
 
-/** Fills an empty database with the same demo data every time. */
-export async function seed(db: DB, opts = { companies: 20, jobs: 200, users: 5, applications: 300 }) {
-  const r = rng(42);
-  const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
-  const companies: unknown[][] = [];
-  for (let i = 1; i <= opts.companies; i++) companies.push([`Company ${i}`, pick(INDUSTRIES), pick(CITIES)]);
-  const jobs: unknown[][] = [];
-  const skills: unknown[][] = [];
-  for (let i = 1; i <= opts.jobs; i++) {
-    const min = 80 + Math.floor(r() * 60);
-    const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
-    jobs.push([1 + Math.floor(r() * opts.companies), pick(TITLES), pick(CITIES), r() < 0.3,
-      min * 1000, (min + 20 + Math.floor(r() * 40)) * 1000, `2026-11-${day}`]);
-    const n = 3 + Math.floor(r() * 3);
-    for (let k = 0; k < n; k++) skills.push([i, pick(SKILLS)]);
-  }
+Skills: Python, TypeScript, React, Node.js, SQL, PostgreSQL, AWS, Docker, Git
+
+Experience
+Software Engineering Intern, Brightline Analytics (Jun 2025 - Aug 2025)
+- Built REST APIs in Node.js and TypeScript backed by PostgreSQL
+- Wrote data pipelines in Python and SQL that load daily usage data
+
+Projects
+- Job tracker web app in React with a GraphQL API
+- Image classifier in Python and PyTorch
+
+Education
+B.S. Computer Science, 2025`;
+
+const DEMO_JOBS = [
+  { title: "Software Engineer, New Grad", level: "ENTRY", location: "New York, NY", remote: false, dept: "Engineering", min: 120000, max: 150000,
+    body: "Join our product engineering team and ship features used by thousands of small businesses.\n\nWhat you'll do:\n- Build features end to end with React, TypeScript and Node.js\n- Design PostgreSQL schemas and GraphQL APIs\n- Write tests and review code with senior engineers\n\nWhat we look for:\n- A degree in computer science or similar, or equivalent experience\n- Projects that show you can build and ship software\n- Curiosity and clear communication" },
+  { title: "Data Engineer", level: "MID", location: "Remote, United States", remote: true, dept: "Data", min: 135000, max: 170000,
+    body: "Own the pipelines that power our analytics and machine learning.\n\nWhat you'll do:\n- Build batch and streaming pipelines with Python, SQL, Spark and Kafka\n- Model data in Snowflake with dbt\n- Keep data quality high with tests and monitoring\n\nWhat we look for:\n- 2+ years building data pipelines\n- Strong SQL and Python\n- Experience with AWS or GCP" },
+  { title: "Machine Learning Engineer Intern", level: "INTERN", location: "San Francisco, CA", remote: false, dept: "Machine Learning", min: null, max: null,
+    body: "Spend the summer building machine learning features that reach real customers.\n\nWhat you'll do:\n- Train and evaluate models in Python and PyTorch\n- Work on retrieval and LLM features (RAG)\n- Present your results to the team\n\nWhat we look for:\n- Currently pursuing a degree in computer science, data science or similar\n- Coursework or projects in machine learning" },
+  { title: "Full Stack Engineer", level: "MID", location: "Austin, TX", remote: false, dept: "Engineering", min: 140000, max: 180000,
+    body: "Build the customer dashboard from the database to the browser.\n\nWhat you'll do:\n- Ship React and TypeScript front ends backed by Node.js services\n- Improve performance of PostgreSQL queries\n- Deploy with Docker on AWS\n\nWhat we look for:\n- 3+ years of full stack experience\n- Comfort owning features end to end" },
+] as const;
+
+/** Creates the demo accounts and a demo employer with a few Easy Apply jobs. Safe to run once on an empty database. */
+export async function seed(db: DB) {
   const hash = hashPassword(DEMO_PASSWORD);
-  const users: unknown[][] = [];
-  for (let i = 1; i <= opts.users; i++) {
-    const s = new Set<string>();
-    while (s.size < 5) s.add(pick(SKILLS));
-    users.push([`User ${i}`, `user${i}@example.com`, hash, [...s].join(",")]);
-  }
-  const apps: unknown[][] = [];
-  for (let i = 0; i < opts.applications; i++) {
-    const day = String(1 + Math.floor(r() * 28)).padStart(2, "0");
-    apps.push([1 + Math.floor(r() * opts.users), 1 + Math.floor(r() * opts.jobs), pick(STATUSES), `2026-12-${day}`]);
-  }
   await db.tx(async (t) => {
-    await insertMany(t, "INSERT INTO companies (name, industry, hq_city)", companies);
-    await insertMany(t, "INSERT INTO jobs (company_id, title, location, remote, salary_min, salary_max, posted_at)", jobs);
-    await insertMany(t, "INSERT INTO job_skills (job_id, skill)", skills, "ON CONFLICT DO NOTHING");
-    await insertMany(t, "INSERT INTO users (name, email, password_hash, skills)", users);
-    await insertMany(t, "INSERT INTO applications (user_id, job_id, status, applied_at)", apps, "ON CONFLICT DO NOTHING");
+    const company = (await t.get<{ id: number }>(
+      `INSERT INTO companies (name, slug, source, website, about) VALUES ('Northwind Labs (demo)', 'northwind-labs', 'employer', NULL,
+       'A demo company. Its jobs use Easy Apply, so you can try applying and the employer side of JobGraph.') RETURNING id`,
+    ))!;
+    const employer = (await t.get<{ id: number }>(
+      `INSERT INTO users (name, email, password_hash, role, company_id, headline) VALUES ('Jordan Lee', 'employer@example.com', ?, 'EMPLOYER', ?, 'Recruiter at Northwind Labs') RETURNING id`,
+      [hash, company.id],
+    ))!;
+    await t.run(
+      `INSERT INTO users (name, email, password_hash, role, headline, location, skills, resume_text, resume_filename, resume_file, resume_updated_at)
+       VALUES ('Alex Rivera', 'candidate@example.com', ?, 'CANDIDATE', 'Software engineer, new grad', 'New York, NY', 'Python,TypeScript,React,SQL', ?, 'alex-rivera-resume.txt', ?, now())`,
+      [hash, DEMO_RESUME, Buffer.from(DEMO_RESUME)],
+    );
+    for (const j of DEMO_JOBS) {
+      const html = j.body.split("\n\n").map((b) => b.split("\n").some((l) => l.startsWith("- "))
+        ? `<p>${b.split("\n")[0]}</p><ul>${b.split("\n").slice(1).map((l) => `<li>${l.slice(2)}</li>`).join("")}</ul>` : `<p>${b}</p>`).join("");
+      const job = (await t.get<{ id: number }>(
+        `INSERT INTO jobs (company_id, company_name, title, location, remote, level, department, salary_min, salary_max, posted_at, source,
+           description_html, description_text, posted_by, category) VALUES (?, 'Northwind Labs (demo)', ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, 'employer', ?, ?, ?, ?) RETURNING id`,
+        [company.id, j.title, j.location, j.remote, j.level, j.dept, j.min, j.max, html, j.body, employer.id, categoryOf(j.title, j.dept)],
+      ))!;
+      const skills = extractSkills(j.title, j.body);
+      if (skills.length) await t.run(`INSERT INTO job_skills (job_id, skill) VALUES ${skills.map(() => "(?, ?)").join(", ")}`, skills.flatMap((s) => [job.id, s]));
+    }
   });
   db.queryCount = 0;
 }

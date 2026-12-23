@@ -1,93 +1,45 @@
-import { useCallback, useEffect, useState } from "react";
-import { Application, Q, gql, subscribe } from "./api";
-import { Login } from "./components/Login";
-import { Search } from "./components/Search";
-import { Board } from "./components/Board";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "./auth";
+import { Header } from "./components/Header";
+import { Toasts } from "./components/Toasts";
+import { JobsPage } from "./pages/JobsPage";
+import { JobPage } from "./pages/JobPage";
+import { CompanyPage } from "./pages/CompanyPage";
+import { LoginPage, SignUpPage } from "./pages/AuthPages";
+import { ProfilePage } from "./pages/ProfilePage";
+import { ApplicationsPage } from "./pages/ApplicationsPage";
+import { SavedPage } from "./pages/SavedPage";
+import { ApplicantsPage, EmployerDashboard, PostJobPage } from "./pages/EmployerPages";
 
-interface Session {
-  token: string;
-  name: string;
-  skills: string[];
+export function AppRoutes() {
+  return (
+    <AuthProvider>
+      <Header />
+      <main className="page">
+        <Routes>
+          <Route path="/" element={<JobsPage />} />
+          <Route path="/jobs/:id" element={<JobPage />} />
+          <Route path="/companies/:slug" element={<CompanyPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/signup" element={<SignUpPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/applications" element={<ApplicationsPage />} />
+          <Route path="/saved" element={<SavedPage />} />
+          <Route path="/employer" element={<EmployerDashboard />} />
+          <Route path="/employer/new" element={<PostJobPage />} />
+          <Route path="/employer/jobs/:id" element={<ApplicantsPage />} />
+          <Route path="*" element={<div className="narrow empty-state"><p>Page not found.</p></div>} />
+        </Routes>
+      </main>
+      <Toasts />
+    </AuthProvider>
+  );
 }
 
 export function App() {
-  const [session, setSession] = useState<Session | null>(() => {
-    const s = sessionStorage.getItem("jobgraph");
-    return s ? (JSON.parse(s) as Session) : null;
-  });
-  const [apps, setApps] = useState<Application[]>([]);
-  const [live, setLive] = useState(false);
-  const [flash, setFlash] = useState<string | null>(null);
-
-  const signIn = (s: Session) => {
-    sessionStorage.setItem("jobgraph", JSON.stringify(s));
-    setSession(s);
-  };
-  const signOut = () => {
-    sessionStorage.removeItem("jobgraph");
-    setSession(null);
-    setApps([]);
-  };
-
-  /** Insert or replace one application; used by mutations and by live events. */
-  const upsert = useCallback((a: Application) => {
-    setApps((prev) => {
-      const i = prev.findIndex((p) => p.id === a.id);
-      if (i < 0) return [a, ...prev];
-      const next = prev.slice();
-      next[i] = a;
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!session) return;
-    gql<{ me: { applications: Application[] } }>(Q.myApps, {}, session.token)
-      .then((d) => setApps(d.me.applications))
-      .catch(() => signOut());
-    const close = subscribe<{ applicationUpdated: Application }>(
-      Q.live,
-      session.token,
-      (d) => {
-        setLive(true);
-        upsert(d.applicationUpdated);
-        setFlash(d.applicationUpdated.id);
-      },
-      () => setLive(false),
-    );
-    setLive(true);
-    return () => {
-      close();
-      setLive(false);
-    };
-  }, [session, upsert]);
-
-  if (!session) return <Login onLogin={signIn} />;
-
   return (
-    <div className="app">
-      <header className="top">
-        <h1>JobGraph</h1>
-        <span className={live ? "live on" : "live"} title="Real-time updates over GraphQL subscriptions">
-          {live ? "Live" : "Offline"}
-        </span>
-        <span className="who">
-          {session.name} · skills: {session.skills.join(", ")}
-        </span>
-        <button className="ghost" onClick={signOut}>
-          Sign out
-        </button>
-      </header>
-      <main className="grid">
-        <Search token={session.token} apps={apps} onApplied={upsert} />
-        <Board
-          token={session.token}
-          apps={apps}
-          flash={flash}
-          onChange={upsert}
-          onRemove={(id) => setApps((p) => p.filter((a) => a.id !== id))}
-        />
-      </main>
-    </div>
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
   );
 }

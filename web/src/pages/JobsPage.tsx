@@ -1,0 +1,164 @@
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { CATEGORY_LABEL, Category, JobSummary, LEVEL_LABEL, Level, Q, ago, gql } from "../api";
+import { useSession } from "../auth";
+import { JobCard } from "../components/JobCard";
+import { JobDetail } from "../components/JobDetail";
+
+interface Result {
+  parser: string;
+  filter: Record<string, unknown>;
+  jobs: { totalCount: number; pageInfo: { endCursor: string | null; hasNextPage: boolean }; edges: { node: JobSummary }[] };
+}
+
+const LEVELS: Level[] = ["INTERN", "ENTRY", "MID", "SENIOR", "MANAGER"];
+const CATEGORIES: Category[] = ["ENGINEERING", "DATA_AI", "PRODUCT", "DESIGN", "SALES_MARKETING", "OPERATIONS"];
+const POSTED: [string, string][] = [["", "Any time"], ["1", "Past 24 hours"], ["7", "Past week"], ["30", "Past month"]];
+const PAY: [string, string][] = [["", "Any salary"], ["80000", "$80K+"], ["120000", "$120K+"], ["150000", "$150K+"], ["200000", "$200K+"]];
+
+export function JobsPage() {
+  const { token } = useSession();
+  const [params, setParams] = useSearchParams();
+  const [result, setResult] = useState<Result | null>(null);
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [stats, setStats] = useState<{ openJobs: number; companies: number; lastImportAt: string | null } | null>(null);
+
+  const q = params.get("q") ?? "";
+  const levels = (params.get("level")?.split(",").filter(Boolean) ?? []) as Level[];
+  const categories = (params.get("cat")?.split(",").filter(Boolean) ?? []) as Category[];
+  const selected = params.get("job");
+
+  const filter = useMemo(() => ({
+    levels: levels.length ? levels : null,
+    categories: categories.length ? categories : null,
+    remote: params.get("remote") === "1" ? true : null,
+    minSalary: params.get("pay") ? Number(params.get("pay")) : null,
+    postedWithinDays: params.get("posted") ? Number(params.get("posted")) : null,
+    easyApplyOnly: params.get("easy") === "1" ? true : null,
+    location: params.get("loc") || null,
+  }), [params]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const set = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    next.delete("job");
+    setParams(next);
+  };
+  const toggleList = (key: string, list: string[], v: string) => set(key, (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]).join(",") || null);
+
+  async function load(after: string | null) {
+    setLoading(true);
+    setError(null);
+    try {
+      const d = await gql<{ searchJobs: Result }>(Q.search, { q, filter, sort: params.get("sort") || null, after }, token);
+      setResult(d.searchJobs);
+      const page = d.searchJobs.jobs.edges.map((e) => e.node);
+      setJobs((prev) => (after ? [...prev, ...page] : page));
+      if (!after && !params.get("job") && page[0] && window.innerWidth > 900) {
+        const next = new URLSearchParams(params);
+        next.set("job", page[0].id);
+        setParams(next, { replace: true });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Search failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(null); }, [q, filter, params.get("sort"), token]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { gql<{ stats: typeof stats }>(Q.stats).then((d) => setStats(d.stats)).catch(() => {}); }, []);
+
+  const select = (id: string) => {
+    const next = new URLSearchParams(params);
+    next.set("job", id);
+    setParams(next);
+  };
+  const understood = result
+    ? Object.entries(result.filter).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length))
+    : [];
+
+  return (
+    <div className="jobs-page">
+      <div className="filters" role="toolbar" aria-label="Filters">
+        <Dropdown label={levels.length ? levels.map((l) => LEVEL_LABEL[l]).join(", ") : "Experience level"} active={!!levels.length}>
+          {LEVELS.map((l) => (
+            <label key={l} className="check"><input type="checkbox" checked={levels.includes(l)} onChange={() => toggleList("level", levels, l)} />{LEVEL_LABEL[l]}</label>
+          ))}
+        </Dropdown>
+        <Dropdown label={categories.length ? categories.map((c) => CATEGORY_LABEL[c]).join(", ") : "Job family"} active={!!categories.length}>
+          {CATEGORIES.map((c) => (
+            <label key={c} className="check"><input type="checkbox" checked={categories.includes(c)} onChange={() => toggleList("cat", categories, c)} />{CATEGORY_LABEL[c]}</label>
+          ))}
+        </Dropdown>
+        <select aria-label="Date posted" value={params.get("posted") ?? ""} onChange={(e) => set("posted", e.target.value)} className={params.get("posted") ? "active" : ""}>
+          {POSTED.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <select aria-label="Salary" value={params.get("pay") ?? ""} onChange={(e) => set("pay", e.target.value)} className={params.get("pay") ? "active" : ""}>
+          {PAY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <button className={params.get("remote") === "1" ? "chip on" : "chip"} aria-pressed={params.get("remote") === "1"} onClick={() => set("remote", params.get("remote") === "1" ? null : "1")}>Remote</button>
+        <button className={params.get("easy") === "1" ? "chip on" : "chip"} aria-pressed={params.get("easy") === "1"} onClick={() => set("easy", params.get("easy") === "1" ? null : "1")}>Easy Apply</button>
+        <input className="loc" aria-label="Location" placeholder="City or state" defaultValue={params.get("loc") ?? ""}
+          onKeyDown={(e) => { if (e.key === "Enter") set("loc", (e.target as HTMLInputElement).value.trim() || null); }} />
+        {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc")) ? (
+          <button className="link" onClick={() => setParams(q ? { q } : {})}>Reset</button>
+        ) : null}
+      </div>
+
+      <div className="split">
+        <section className="results" aria-label="Results">
+          <div className="results-head">
+            {result ? (
+              <>
+                <strong>{result.jobs.totalCount.toLocaleString()} {q ? `results for “${q}”` : "open jobs"}</strong>
+                {q && understood.length > 0 && (
+                  <p className="muted small" data-testid="understood">Understood as {understood.map(([k, v]) => <code key={k}>{`${k}: ${Array.isArray(v) ? v.join("/") : v}`}</code>)}</p>
+                )}
+                {!q && stats && (
+                  <p className="muted small">Real jobs from {stats.companies} companies' career sites{stats.lastImportAt ? `, refreshed ${ago(stats.lastImportAt)}` : ""}.</p>
+                )}
+              </>
+            ) : <strong>Searching…</strong>}
+            {q && (
+              <select aria-label="Sort" value={params.get("sort") ?? ""} onChange={(e) => set("sort", e.target.value)}>
+                <option value="">Most relevant</option>
+                <option value="NEWEST">Most recent</option>
+              </select>
+            )}
+          </div>
+          {error && <p className="error pad" role="alert">{error}</p>}
+          {result && jobs.length === 0 && !loading && (
+            <div className="empty-state"><p>No jobs match. Try fewer filters or different words.</p></div>
+          )}
+          <ul className="job-list">
+            {jobs.map((j) => <JobCard key={j.id} job={j} active={j.id === selected} onSelect={() => select(j.id)} />)}
+          </ul>
+          {result?.jobs.pageInfo.hasNextPage && (
+            <button className="btn ghost wide" disabled={loading} onClick={() => load(result.jobs.pageInfo.endCursor)}>{loading ? "Loading…" : "Show more jobs"}</button>
+          )}
+        </section>
+        <section className={selected ? "detail-pane open" : "detail-pane"} aria-label="Job details">
+          {selected ? (
+            <>
+              <button className="link back" onClick={() => set("job", null)}>← Back to results</button>
+              <JobDetail id={selected} onChange={(p) => setJobs((all) => all.map((j) => (j.id === p.id ? { ...j, ...p } : j)))} />
+            </>
+          ) : <div className="empty-state"><p>Select a job to see the details.</p></div>}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Dropdown({ label, active, children }: { label: string; active: boolean; children: React.ReactNode }) {
+  return (
+    <details className={active ? "dd active" : "dd"}>
+      <summary>{label}</summary>
+      <div className="dd-body">{children}</div>
+    </details>
+  );
+}

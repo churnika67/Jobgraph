@@ -1,135 +1,102 @@
 # JobGraph
 
-A full-stack job application tracker: a GraphQL API (TypeScript, Node.js, GraphQL Yoga, PostgreSQL) and a React web app with a live pipeline board.
+A job portal with real jobs and two kinds of accounts. Job seekers search thousands of open roles pulled from company career boards, upload a resume, apply, and track every application. Employers post jobs, review applicants and their resumes, and move them through the hiring pipeline. Both sides get live notifications.
 
-**Live demo:** [jobgraph-eight.vercel.app](https://jobgraph-eight.vercel.app) (sign in as `user1@example.com` / `demo-password`). API: `https://jobgraph-api-ait0.onrender.com/graphql`. The free API server sleeps when idle, so the first request can take about a minute.
+**Live:** [jobgraph-eight.vercel.app](https://jobgraph-eight.vercel.app). Try it with the demo accounts on the sign-in page (job seeker `candidate@example.com`, employer `employer@example.com`, password `demo-password`), or create your own. The free API server sleeps when idle, so the first request can take about a minute.
 
-![Live pipeline board](docs/board.png)
+![Search across real jobs](docs/search.png)
 
-Job seekers can search jobs in plain English, see how well each job matches their skills, apply, move each application through a hiring pipeline, and get live updates when an application changes. The project focuses on the problems that show up in real GraphQL APIs: N+1 queries, pagination, real-time updates, auth and ownership checks, input validation, abuse limits, and safe error handling.
+## What it does
 
-## Highlights
+**For job seekers**
+- Search about 8,600 open jobs from 38 companies (Stripe, Airbnb, Databricks, Figma, Coinbase, Palantir and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
+- Filter by experience level, job family, date posted, salary, remote, location and Easy Apply. Filters live in the URL, so searches can be shared.
+- Upload a resume (PDF or text). Skills are read from it, and every job shows a skill match and the skills that are missing.
+- **Easy Apply** to jobs posted on JobGraph with the profile and resume. For jobs imported from company sites, apply there and track the application here.
+- Save jobs, and follow applications on a board (Applied, Interview, Offer, Rejected).
+- Get a live notification when an employer moves an application.
 
-- **N+1 fix with DataLoader.** A nested query for 50 jobs, each with its company, skills and application count, takes **5 SQL queries instead of 152** (96.7% fewer). On PostgreSQL 16, median latency drops from 8.5 ms to 3.1 ms (63% lower) over 200 requests, before any network latency between server and database, which makes the gap larger. A test fails if the query count ever regresses.
-- **Cursor pagination** (Relay-style connections with `edges`, `pageInfo` and `totalCount`), with a page-size cap of 50 and rejection of tampered cursors.
-- **Filtering** by title, location, remote, minimum salary and required skill, validated with Zod.
-- **JWT auth** with scrypt password hashing. Mutations require sign-in, and users can only read or change their own applications.
-- **Pipeline rules** for application status: APPLIED to INTERVIEW or REJECTED, INTERVIEW to OFFER or REJECTED, and OFFER and REJECTED are final.
-- **Skill match score** per job for the signed-in user (share of the job's skills they have).
-- **Real-time updates** with GraphQL subscriptions over Server-Sent Events. Each user listens on their own topic, and a test proves one user never receives another user's events.
-- **Plain-English search** (`searchJobs(query: "remote python jobs over 150k")`). A free rules parser turns the sentence into a typed filter. The server also accepts a pluggable LLM parser (`llmParser` option) and falls back to the rules parser automatically if it fails. The response says which parser ran.
-- **Search evals**: 55 labeled queries in 3 sets (see below), scored per field and per query by `npm run eval`.
-- **Abuse limits**: query depth capped at 6; a query cost estimate (page sizes multiply) rejects expensive queries before any SQL runs; writes are rate limited per user (30 a minute).
-- **Error handling**: client errors return a code (`BAD_USER_INPUT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `QUERY_TOO_EXPENSIVE`). Anything else is masked as `INTERNAL_SERVER_ERROR` so SQL or stack details never leak.
-- **PostgreSQL with versioned migrations** (`migrations/*.sql`, each applied once inside a transaction and recorded in `schema_migrations`). Constraints do the integrity work: `UNIQUE (user_id, job_id)` stops double applies even when two requests arrive together, and status moves are conditional updates (`WHERE status = <the status that was checked>`), so racing moves can't both win. Tests prove both.
-- **36 integration tests** (Vitest) run against the real GraphQL server, on a real PostgreSQL 16 server in CI and on PGlite (PostgreSQL compiled to WebAssembly, run in-process) locally, so no database install is needed to run them. Each test gets its own copy of a migrated, seeded database. GitHub Actions CI runs type checking, both test runs, the production build, the search evals, the benchmark and the browser test.
-- **Dockerfile** (multi-stage: compile TypeScript, then run with production dependencies only).
+**For employers**
+- Post jobs (plain text, `-` lines become bullets) and close them.
+- See each job's applicants grouped by stage, with their note, skills, resume text and the original resume file.
+- Move applicants to Interview, Offer or Rejected. The candidate is notified at once.
+- Get a live notification when someone applies.
 
+![Employer reviewing an applicant](docs/applicants.png)
 
-## Web app (`web/`)
+![The job seeker sees the employer's move live](docs/live-update.png)
 
-React 19 + TypeScript + Vite, with a small hand-written GraphQL client (no client library) so the data flow is easy to follow.
+## How it works
 
-- **Plain-English search** with a line that shows how the query was understood (for example `remote: true`, `minSalary: 150000`, `skill: Python`), the parser used, and a skill match score on every job.
-- **Pipeline board** with Applied, Interview, Offer and Rejected columns. Buttons only offer the moves the API allows, and applying from search adds the card at once.
-- **Live updates.** The app holds a GraphQL subscription open over Server-Sent Events. Open the app in two windows as the same user: a change in one appears in the other within a moment, with no reload.
-- **Tests.** Component tests (Vitest + Testing Library) cover sign-in errors, search, apply and status moves. An end-to-end test (Playwright) signs in twice against the real API, applies and moves a job in one window, and checks that the other window updates live. Both run in CI.
+| Part | Built with |
+|---|---|
+| API | TypeScript, Node.js 22, GraphQL Yoga (queries, mutations, file uploads, subscriptions over Server-Sent Events), DataLoader, Zod, JWT + scrypt |
+| Database | PostgreSQL (Neon in production), versioned SQL migrations, full-text search with a weighted `tsvector` and a GIN index |
+| Job import | Greenhouse and Lever public job board APIs, HTML sanitizing, level, job family, salary and skill extraction |
+| Web app | React 19, TypeScript, Vite, React Router, a small hand-written GraphQL client (fetch, multipart upload, SSE with reconnect) |
+| Tests | Vitest integration tests on PGlite (in-process PostgreSQL) and on PostgreSQL 16, Testing Library component tests, Playwright end-to-end test |
+| Hosting | Render (API, Docker), Vercel (web), Neon (database), GitHub Actions (CI and a daily refresh), all on free tiers |
 
-```bash
-npm run dev                  # API on :4000
-cd web && npm install && npm run dev   # web app on :5173 (proxies /graphql to :4000)
-```
+### Real jobs
+`src/ingest/` pulls every board in `src/ingest/sources.ts`, cleans the HTML, and works out level (`levelFromTitle`), job family, remote, salary (from pay ranges or the text) and skills. It upserts on `(company, source, external_id)` and only writes rows that changed, so a refresh of 8,600 jobs is cheap; jobs that disappear from a board are closed. One failing board never stops the others. The server imports on start when the last run is over 20 hours old, then checks hourly; a GitHub Actions job wakes the free server daily. Run it by hand with `npm run import`.
 
-Demo sign-in: `user1@example.com` to `user5@example.com`, password `demo-password`. Set `VITE_API_URL` to point the web app at a deployed API, and `CORS_ORIGIN` on the API to the web app's URL.
+### Search
+`searchJobs(query: "...")` turns the sentence into a typed filter with a free rules parser (titles, levels like "new grad" or "intern", cities and states, remote, salary, skills), and the words left over become full-text keywords. Ranking uses `ts_rank_cd` over a weighted document (title and company first, then team, then description). Most recent sort uses keyset cursors, so pages never skip or repeat rows.
+
+### Accounts and permissions
+- Two roles. Employers belong to a company and can't claim the name of an imported company.
+- Only the company's employers can see a job's applicants or move Easy Apply applications. Candidates move only their own tracked applications. Status moves are conditional updates, so two racing moves can't both win, and `UNIQUE (user_id, job_id)` stops double applies.
+- Resume files are served only to their owner or to an employer the candidate applied to.
+- Sign-in and sign-up are rate limited per email, writes per user. Query depth and an estimated query cost are capped before any SQL runs. Unknown errors are masked so SQL never leaks.
+
+### Performance
+A nested query for 50 jobs with company, skills and applicant counts runs **5 SQL queries instead of 152** with DataLoader. On PostgreSQL 16, median latency drops from 10.4 ms to 3.1 ms (70% lower) over 200 requests (`npm run bench`). A test fails if the query count regresses.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev        # http://localhost:4000/graphql (opens GraphiQL in a browser)
-npm test           # 36 tests (in-process PostgreSQL, nothing to install)
-npm run bench      # DataLoader on vs off
-npm run eval -- hard            # score the search parser on the hard set
-npm run build && npm start      # production build
+npm run dev            # API on http://localhost:4000/graphql, in-process PostgreSQL, demo accounts seeded
+npm run import         # pull real jobs into the database (needs internet)
+cd web && npm install && npm run dev   # web app on http://localhost:5173
+
+npm test               # 52 API tests (no database install needed)
+TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # same tests on a real server
+cd web && npm test     # component tests
+cd web && npm run e2e  # browser test against a running API and web app
 ```
 
-The database is seeded with deterministic synthetic data: 20 companies, 200 jobs, 5 users and about 300 applications. Every demo user signs in with the password `demo-password` (for example `user1@example.com`).
+Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPORT=0` skips the job import. In production the API needs `JWT_SECRET`, and `CORS_ORIGIN` limits browser access to the web app's address. The web app reads `VITE_API_URL`.
 
-## Database and deployment
+## Tests
 
-The API reads `DATABASE_URL`. With it, it connects to PostgreSQL (for example a free Neon database); without it, it runs an in-process PostgreSQL (PGlite), in memory or in `PGLITE_DIR`. Either way it applies pending migrations on start and seeds demo data into an empty database (`SEED=0` turns that off).
-
-```bash
-DATABASE_URL=postgres://user:pass@host/db npm run dev
-TEST_DATABASE_URL=postgres://postgres@localhost/postgres npm test   # tests on a real server
-```
-
-Free hosting: the API on Render (`render.yaml`, Docker), PostgreSQL on Neon, and the web app on Vercel (`web/vercel.json`). In production the API refuses to start without `JWT_SECRET`, and `CORS_ORIGIN` limits browser access to the web app's address.
-
-## Example
-
-```graphql
-mutation { login(email: "user1@example.com", password: "demo-password") { token } }
-```
-
-Send the token as `Authorization: Bearer <token>`, then:
-
-```graphql
-query {
-  me { name skills }
-  pipeline { status count }
-  jobs(first: 5, filter: { remote: true, skill: "Python", minSalary: 120000 }) {
-    totalCount
-    pageInfo { endCursor hasNextPage }
-    edges { node { title salaryMax company { name } skills matchScore applicationCount } }
-  }
-}
-```
-
-```graphql
-mutation { applyToJob(jobId: "12", notes: "Referral from a classmate") { id status } }
-mutation { updateApplicationStatus(id: "301", status: INTERVIEW) { status } }
-```
+- **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
+- **Web (8 tests):** search, filters, Easy Apply, external jobs, the board, employer review and role checks.
+- **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals
 
-The rules parser is fast, free and predictable, but it only understands phrasing it was written for. The eval sets show exactly where that breaks:
+`npm run eval` scores the search parser on 55 labeled queries:
 
-| Set | Queries | What it contains | Rules parser: exact match | Rules parser: field accuracy |
-|---|---|---|---|---|
-| `dev` | 20 | plain phrasing, used while writing the rules | 20/20 (100%) | 100% |
-| `test` | 20 | plain phrasing, written separately | 20/20 (100%) | 100% |
-| `hard` | 15 | typos, nicknames (Big Apple, Beantown), ranges, "six figures", negation, synonyms | 1/15 (6.7%) | 74.7% |
+| Set | Queries | Contains | Exact match |
+|---|---|---|---|
+| `dev` | 20 | plain phrasing, used while writing the rules | 20/20 |
+| `test` | 20 | plain phrasing, written separately | 20/20 |
+| `hard` | 15 | typos, nicknames (Big Apple), ranges, "six figures", negation | 1/15 |
 
-The `hard` set marks the limit of rule-based parsing and is the target for the next version of search (embedding-based matching).
-
-```graphql
-subscription { applicationUpdated { id status job { title } } }
-```
+The `hard` set marks where rules stop working, and is the target for the next step: resume-to-job matching with an open-source embedding model.
 
 ## Project layout
 
 ```
-src/schema.ts      GraphQL type definitions
-src/resolvers.ts   queries, mutations, pagination, validation, pipeline rules
-src/loaders.ts     DataLoader batching (and a naive version for the benchmark)
-src/auth.ts        password hashing and JWT
-src/db.ts          database layer (PostgreSQL + PGlite drivers), migration runner, seed data, SQL query counter
-migrations/        versioned SQL migrations
-src/server.ts      Yoga server, depth and cost limits, error masking
-src/limits.ts      query cost estimate and per-user rate limiter
-src/pubsub.ts      per-user subscription topics
-src/search/        rules parser and shared vocabulary
-eval/              labeled search queries (dev, test, hard)
-scripts/           benchmark and search eval
-test/              integration tests
-scripts/bench.ts   N+1 benchmark
+src/schema.ts, resolvers.ts   GraphQL API
+src/loaders.ts                DataLoader batching
+src/ingest/                   job board import (sources, fetch, normalize, save)
+src/search/                   plain-English query parser
+src/resume.ts                 PDF and text resume reading
+src/db.ts, migrations/        PostgreSQL and PGlite drivers, migrations, demo seed
+src/server.ts, limits.ts      server, file route, depth, cost and rate limits
+web/src/                      React app (pages, components, GraphQL client)
+test/, web/test/, web/e2e/    tests
+scripts/                      import, benchmark, search eval
 ```
-
-## Design notes
-
-- **Why count SQL queries?** Latency on a laptop is noisy, but the number of database round trips is exact. The counter wraps every prepared statement, so the test can assert 5 queries, not "faster".
-- **Why cursors, not offsets?** Offsets skip or repeat rows when new jobs are added between pages. Cursors continue from the last id seen.
-- **Why a cost limit and a depth limit?** Depth alone misses short but huge queries like `companies { jobs(first: 50) { ... } }`. The cost estimate multiplies by page sizes, so it catches those before any SQL runs.
-- **Why a rules parser?** It costs nothing, answers instantly, and keeps search working even when an optional LLM parser is down.
-- **Why mask errors?** Resolver bugs and database errors can include table names or SQL. Only errors with a known public code reach the client.

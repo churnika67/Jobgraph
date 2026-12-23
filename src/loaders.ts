@@ -1,67 +1,68 @@
 import DataLoader from "dataloader";
 import type { DB } from "./db.js";
+import { extractSkills } from "./ingest/normalize.js";
 
-export type CompanyRow = { id: number; name: string; industry: string; hq_city: string };
+export type CompanyRow = { id: number; name: string; slug: string; website: string | null; about: string; source: string };
+export type AppRow = { id: number; user_id: number; job_id: number; status: string; kind: string; notes: string; applied_at: string; updated_at: string };
 
 /** One DataLoader set per request: batches the N lookups a nested query makes into one SQL query each. */
-export function createLoaders(db: DB, userId: number | null = null) {
+export function createLoaders(db: DB, userId: number | null = null, opts: { batch?: boolean } = {}) {
+  const o = { batch: opts.batch ?? true, cache: opts.batch ?? true };
   const ids = (keys: readonly number[]) => [[...keys]];
+  const byKey = <R, K extends keyof R>(rows: R[], key: K) => new Map(rows.map((r) => [r[key] as unknown as number, r]));
   return {
     company: new DataLoader<number, CompanyRow | undefined>(async (keys) => {
-      const rows = await db.all<CompanyRow>("SELECT * FROM companies WHERE id = ANY(?::int[])", ids(keys));
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      return keys.map((id) => byId.get(id));
-    }),
+      const m = byKey(await db.all<CompanyRow>("SELECT id, name, slug, website, about, source FROM companies WHERE id = ANY(?::int[])", ids(keys)), "id");
+      return keys.map((id) => m.get(id));
+    }, o),
+    openJobs: new DataLoader<number, number>(async (keys) => {
+      const rows = await db.all<{ company_id: number; n: number }>(
+        "SELECT company_id, COUNT(*)::int AS n FROM jobs WHERE status = 'OPEN' AND company_id = ANY(?::int[]) GROUP BY company_id", ids(keys));
+      const m = new Map(rows.map((r) => [r.company_id, r.n]));
+      return keys.map((id) => m.get(id) ?? 0);
+    }, o),
     skills: new DataLoader<number, string[]>(async (keys) => {
       const rows = await db.all<{ job_id: number; skill: string }>(
         "SELECT job_id, skill FROM job_skills WHERE job_id = ANY(?::int[]) ORDER BY skill", ids(keys));
       const by = new Map<number, string[]>();
       for (const r of rows) by.set(r.job_id, [...(by.get(r.job_id) ?? []), r.skill]);
       return keys.map((id) => by.get(id) ?? []);
-    }),
+    }, o),
+    description: new DataLoader<number, { html: string; text: string }>(async (keys) => {
+      const m = byKey(await db.all<{ id: number; html: string; text: string }>(
+        "SELECT id, description_html AS html, description_text AS text FROM jobs WHERE id = ANY(?::int[])", ids(keys)), "id");
+      return keys.map((id) => m.get(id) ?? { html: "", text: "" });
+    }, o),
+    /** The signed-in user's skills: what their profile lists plus what their resume mentions. */
     userSkills: new DataLoader<number, Set<string>>(async (keys) => {
-      const rows = await db.all<{ id: number; skills: string }>("SELECT id, skills FROM users WHERE id = ANY(?::int[])", ids(keys));
-      const by = new Map(rows.map((r) => [r.id, new Set(r.skills ? r.skills.split(",") : [])]));
+      const rows = await db.all<{ id: number; skills: string; resume_text: string | null }>(
+        "SELECT id, skills, resume_text FROM users WHERE id = ANY(?::int[])", ids(keys));
+      const by = new Map(rows.map((r) => [r.id, new Set([...(r.skills ? r.skills.split(",") : []), ...extractSkills("", r.resume_text ?? "")])]));
       return keys.map((id) => by.get(id) ?? new Set<string>());
-    }),
-    myStatus: new DataLoader<number, string | null>(async (keys) => {
+    }, o),
+    myApplication: new DataLoader<number, AppRow | null>(async (keys) => {
       if (userId == null) return keys.map(() => null);
-      const rows = await db.all<{ job_id: number; status: string }>(
-        "SELECT job_id, status FROM applications WHERE user_id = ? AND job_id = ANY(?::int[])", [userId, [...keys]]);
-      const by = new Map(rows.map((r) => [r.job_id, r.status]));
-      return keys.map((id) => by.get(id) ?? null);
-    }),
+      const m = byKey(await db.all<AppRow>("SELECT * FROM applications WHERE user_id = ? AND job_id = ANY(?::int[])", [userId, [...keys]]), "job_id");
+      return keys.map((id) => m.get(id) ?? null);
+    }, o),
+    saved: new DataLoader<number, boolean>(async (keys) => {
+      if (userId == null) return keys.map(() => false);
+      const rows = await db.all<{ job_id: number }>("SELECT job_id FROM saved_jobs WHERE user_id = ? AND job_id = ANY(?::int[])", [userId, [...keys]]);
+      const s = new Set(rows.map((r) => r.job_id));
+      return keys.map((id) => s.has(id));
+    }, o),
     applicationCount: new DataLoader<number, number>(async (keys) => {
       const rows = await db.all<{ job_id: number; n: number }>(
         "SELECT job_id, COUNT(*)::int AS n FROM applications WHERE job_id = ANY(?::int[]) GROUP BY job_id", ids(keys));
       const by = new Map(rows.map((r) => [r.job_id, r.n]));
       return keys.map((id) => by.get(id) ?? 0);
-    }),
+    }, o),
   };
 }
 
-/** The same interface without batching: one SQL query per call. Used only by the benchmark and its test. */
-export function createNaiveLoaders(db: DB, userId: number | null = null): ReturnType<typeof createLoaders> {
-  return {
-    userSkills: {
-      load: async (id: number) => {
-        const r = await db.get<{ skills: string }>("SELECT skills FROM users WHERE id = ?", [id]);
-        return new Set(r?.skills ? r.skills.split(",") : []);
-      },
-    },
-    myStatus: {
-      load: async (id: number) =>
-        userId == null
-          ? null
-          : ((await db.get<{ status: string }>("SELECT status FROM applications WHERE user_id = ? AND job_id = ?", [userId, id]))?.status ?? null),
-    },
-    company: { load: (id: number) => db.get("SELECT * FROM companies WHERE id = ?", [id]) },
-    skills: {
-      load: async (id: number) =>
-        (await db.all<{ skill: string }>("SELECT skill FROM job_skills WHERE job_id = ? ORDER BY skill", [id])).map((r) => r.skill),
-    },
-    applicationCount: {
-      load: async (id: number) => (await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM applications WHERE job_id = ?", [id]))!.n,
-    },
-  } as unknown as ReturnType<typeof createLoaders>;
+export type Loaders = ReturnType<typeof createLoaders>;
+
+/** The same interface without batching: one SQL query per lookup. Used only by the benchmark and its test. */
+export function createNaiveLoaders(db: DB, userId: number | null = null): Loaders {
+  return createLoaders(db, userId, { batch: false });
 }

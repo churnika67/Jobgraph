@@ -21,6 +21,13 @@ export type ServerOptions = {
   maxCost?: number;
 };
 
+const ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()) : null;
+function corsOrigin(request: Request) {
+  const origin = request.headers.get("origin") ?? "";
+  if (!ORIGINS) return "*";
+  return ORIGINS.includes(origin) ? origin : ORIGINS[0];
+}
+
 export function buildServer(db: DB, opts: ServerOptions = {}) {
   const batching = opts.batching ?? true;
   const pubsub = makePubSub();
@@ -35,9 +42,43 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
     },
   };
 
+  // GET /files/resume/<userId>: the file itself, for its owner or for an employer the person applied to with Easy Apply.
+  const files = <Plugin>{
+    async onRequest({ request, url, endResponse, fetchAPI }) {
+      const m = url.pathname.match(/^\/files\/resume\/(\d+)$/);
+      if (!m) return;
+      const respond = (status: number, body: BodyInit | null, headers: Record<string, string> = {}) =>
+        endResponse(new fetchAPI.Response(body, { status, headers: { "access-control-allow-origin": corsOrigin(request), ...headers } }));
+      if (request.method === "OPTIONS")
+        return respond(204, null, { "access-control-allow-headers": "authorization", "access-control-allow-methods": "GET" });
+      const viewerId = userIdFromHeader(request.headers.get("authorization"));
+      if (viewerId == null) return respond(401, "Sign in to download resumes.");
+      const ownerId = Number(m[1]);
+      const allowed =
+        viewerId === ownerId ||
+        !!(await db.get(
+          `SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id JOIN users v ON v.id = ?
+           WHERE a.user_id = ? AND a.kind = 'EASY_APPLY' AND v.role = 'EMPLOYER' AND v.company_id = j.company_id LIMIT 1`,
+          [viewerId, ownerId],
+        ));
+      if (!allowed) return respond(403, "You can't download this resume.");
+      const r = await db.get<{ resume_file: Uint8Array | null; resume_filename: string | null }>(
+        "SELECT resume_file, resume_filename FROM users WHERE id = ?", [ownerId]);
+      if (!r?.resume_file) return respond(404, "No resume on file.");
+      const name = (r.resume_filename ?? "resume").replace(/[^\w.\- ]/g, "_");
+      const type = name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8";
+      return respond(200, new Uint8Array(r.resume_file), {
+        "content-type": type,
+        "content-disposition": `inline; filename="${name}"`,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      });
+    },
+  };
+
   return createYoga({
     schema: createSchema({ typeDefs, resolvers }),
-    plugins: [limits],
+    plugins: [files, limits],
     logging: false,
     // Client-facing errors carry one of these codes; anything else (a bug, a DB failure) is masked.
     maskedErrors: {
@@ -48,7 +89,7 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
         return new GraphQLError(message, { extensions: { code: "INTERNAL_SERVER_ERROR" } });
       },
     },
-    cors: { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",") : "*", credentials: false },
+    cors: { origin: ORIGINS ?? "*", credentials: false },
     context: ({ request }) => {
       const userId = userIdFromHeader(request.headers.get("authorization"));
       return {

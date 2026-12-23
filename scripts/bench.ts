@@ -2,6 +2,8 @@
 // Reports SQL statements per request and median latency over many runs.
 import { performance } from "node:perf_hooks";
 import { openDb, seed } from "../src/db.js";
+import { importJobs } from "../src/ingest/run.js";
+import { FIXTURE_BOARDS, fixtureFetch, fixtureState } from "../test/fixtures.js";
 import { buildServer } from "../src/server.js";
 import { NESTED_JOBS } from "../test/helpers.js";
 
@@ -9,7 +11,10 @@ const RUNS = Number(process.env.RUNS ?? 300);
 
 async function measure(batching: boolean) {
   const db = await openDb();
-  if (!(await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM jobs"))!.n) await seed(db);
+  if (!(await db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM jobs"))!.n) {
+    await seed(db);
+    await importJobs(db, { boards: FIXTURE_BOARDS, fetchFn: fixtureFetch(fixtureState()) });
+  }
   const yoga = buildServer(db, { batching });
   const send = async () =>
     (await yoga.fetch("http://bench/graphql", {

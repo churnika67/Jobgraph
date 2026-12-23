@@ -1,99 +1,219 @@
 export const typeDefs = /* GraphQL */ `
+  scalar File
+
+  enum Role { CANDIDATE EMPLOYER }
+  enum Level { INTERN ENTRY MID SENIOR MANAGER }
+  enum Category { ENGINEERING DATA_AI PRODUCT DESIGN SALES_MARKETING OPERATIONS OTHER }
   enum ApplicationStatus { APPLIED INTERVIEW OFFER REJECTED }
+  "EASY_APPLY: applied in JobGraph to a job an employer posted here. TRACKED: applied on the company's own site and tracked here."
+  enum ApplicationKind { EASY_APPLY TRACKED }
+  enum JobSort { NEWEST RELEVANCE }
+  enum JobStatus { OPEN CLOSED }
 
   type User {
     id: ID!
     name: String!
     email: String!
+    role: Role!
+    headline: String!
+    location: String!
     skills: [String!]!
+    "The employer's company. Null for job seekers."
+    company: Company
+    resume: Resume
     applications(status: ApplicationStatus): [Application!]!
+    savedJobs: [Job!]!
+    unreadNotifications: Int!
+  }
+
+  type Resume {
+    filename: String!
+    updatedAt: String!
+    "Skills found in the resume text."
+    skills: [String!]!
+    "Path to download the file with the same Bearer token: GET <api>/files/resume/<userId>."
+    downloadPath: String!
   }
 
   type Company {
     id: ID!
     name: String!
-    industry: String!
-    hqCity: String!
+    slug: String!
+    website: String
+    about: String!
+    "greenhouse or lever for imported boards, employer for companies that post here."
+    source: String!
+    openJobs: Int!
     jobs(first: Int = 10, after: String): JobConnection!
   }
 
   type Job {
     id: ID!
     title: String!
+    company: Company!
     location: String!
     remote: Boolean!
-    salaryMin: Int!
-    salaryMax: Int!
+    level: Level!
+    category: Category!
+    department: String!
+    employmentType: String!
+    salaryMin: Int
+    salaryMax: Int
     postedAt: String!
-    company: Company!
+    source: String!
+    status: JobStatus!
+    "True when you apply inside JobGraph; false when you apply on the company's site (applyUrl)."
+    easyApply: Boolean!
+    applyUrl: String
+    "Sanitized HTML."
+    description: String!
+    snippet: String!
     skills: [String!]!
     applicationCount: Int!
-    "Share of this job's skills the signed-in user has, from 0 to 1. Null when signed out."
+    saved: Boolean!
+    "The signed-in user's application to this job, if any."
+    myApplication: Application
+    "Share of the job's skills found in your profile and resume (0 to 1). Null when signed out."
     matchScore: Float
-    "The signed-in user's application status for this job, or null if they have not applied."
-    myStatus: ApplicationStatus
+    missingSkills: [String!]!
+  }
+
+  type Candidate {
+    id: ID!
+    name: String!
+    email: String!
+    headline: String!
+    location: String!
+    skills: [String!]!
+    hasResume: Boolean!
+    resumeText: String
   }
 
   type Application {
     id: ID!
     status: ApplicationStatus!
+    kind: ApplicationKind!
     notes: String!
     appliedAt: String!
+    updatedAt: String!
     job: Job!
+    "Visible to the candidate and to the employer that owns the job."
+    candidate: Candidate!
+  }
+
+  type Notification {
+    id: ID!
+    kind: String!
+    message: String!
+    createdAt: String!
+    read: Boolean!
+    job: Job
+    application: Application
   }
 
   type PageInfo { endCursor: String, hasNextPage: Boolean! }
   type JobEdge { cursor: String!, node: Job! }
   type JobConnection { edges: [JobEdge!]!, pageInfo: PageInfo!, totalCount: Int! }
-
   type StatusCount { status: ApplicationStatus!, count: Int! }
+  type Stats { openJobs: Int!, companies: Int!, lastImportAt: String }
 
   input JobFilter {
+    "Full-text search over title, team and description."
+    keywords: String
     titleContains: String
     location: String
     remote: Boolean
     minSalary: Int
     skill: String
+    levels: [Level!]
+    categories: [Category!]
+    "Company slug."
+    company: String
+    easyApplyOnly: Boolean
+    postedWithinDays: Int
   }
 
-  type AuthPayload { token: String!, user: User! }
-
-  "The filter a plain-English search was turned into."
   type ParsedFilter {
+    keywords: String
     titleContains: String
     location: String
     remote: Boolean
     minSalary: Int
     skill: String
+    levels: [Level!]
   }
 
   type SearchResult {
-    "llm, rules, or rules-fallback (the LLM parser was on but failed)."
     parser: String!
     filter: ParsedFilter!
     jobs: JobConnection!
   }
 
+  type AuthPayload { token: String!, user: User! }
+
+  input SignUpInput {
+    name: String!
+    email: String!
+    password: String!
+    role: Role!
+    "Required for employers: the company you hire for."
+    companyName: String
+  }
+
+  input ProfileInput { name: String, headline: String, location: String, skills: [String!] }
+
+  input JobInput {
+    title: String!
+    location: String!
+    remote: Boolean!
+    level: Level!
+    employmentType: String = "Full-time"
+    department: String = ""
+    salaryMin: Int
+    salaryMax: Int
+    "Plain text. Lines starting with - become bullet points."
+    description: String!
+  }
+
   type Query {
     me: User
     job(id: ID!): Job
-    jobs(filter: JobFilter, first: Int = 10, after: String): JobConnection!
+    jobs(filter: JobFilter, sort: JobSort = NEWEST, first: Int = 20, after: String): JobConnection!
+    "Plain-English search, such as 'remote python jobs over 150k' or 'new grad data engineer in New York'."
+    searchJobs(query: String!, filter: JobFilter, sort: JobSort, first: Int = 20, after: String): SearchResult!
     companies: [Company!]!
-    "Counts of the signed-in user's applications by status."
+    company(slug: String!): Company
     pipeline: [StatusCount!]!
-    "Search in plain English, e.g. remote python jobs in NYC over 150k."
-    searchJobs(query: String!, first: Int = 10, after: String): SearchResult!
+    notifications(first: Int = 20): [Notification!]!
+    stats: Stats!
+    "Employer: every job your company posted, open or closed."
+    myJobs: [Job!]!
+    "Employer: applicants to one of your jobs."
+    applicants(jobId: ID!, status: ApplicationStatus): [Application!]!
   }
 
   type Mutation {
+    signUp(input: SignUpInput!): AuthPayload!
     login(email: String!, password: String!): AuthPayload!
+    updateProfile(input: ProfileInput!): User!
+    "PDF or plain text, up to 2 MB."
+    uploadResume(file: File!): User!
+    deleteResume: User!
+    saveJob(jobId: ID!): Job!
+    unsaveJob(jobId: ID!): Job!
+    "Easy Apply to a job posted on JobGraph. Sends your profile and resume to the employer."
     applyToJob(jobId: ID!, notes: String): Application!
+    "Track a job you applied to on the company's own site."
+    trackApplication(jobId: ID!, notes: String): Application!
     updateApplicationStatus(id: ID!, status: ApplicationStatus!): Application!
     withdrawApplication(id: ID!): Boolean!
+    postJob(input: JobInput!): Job!
+    closeJob(id: ID!): Job!
+    markNotificationsRead: Int!
   }
 
   type Subscription {
-    "Pushes the signed-in user's applications when they are created or change status."
     applicationUpdated: Application!
+    notificationAdded: Notification!
   }
 `;

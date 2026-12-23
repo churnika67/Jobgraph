@@ -1,6 +1,9 @@
 import { createPubSub } from "graphql-yoga";
 
-// Topic "applicationUpdated" is keyed by user id: publish("applicationUpdated", userId, payload).
+// Each topic is keyed by user id, so a user only ever receives their own events.
 export type PubSub = ReturnType<typeof makePubSub>;
 export const makePubSub = () =>
-  createPubSub<{ applicationUpdated: [userId: number, payload: any] }>();
+  createPubSub<{
+    applicationUpdated: [userId: number, payload: any];
+    notificationAdded: [userId: number, payload: any];
+  }>();

@@ -53,10 +53,10 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      - name: End-to-end live update test
+      - name: End-to-end test (job seeker applies, employer moves them, seeker sees it live)
         run: |
           npm run build
-          PORT=4000 node dist/index.js &
+          IMPORT=0 PORT=4000 node dist/index.js &
           (cd web && npx vite preview --port 4173 --strictPort &)
           for i in $(seq 1 60); do curl -sf localhost:4173 >/dev/null && curl -s localhost:4000/graphql >/dev/null && break; sleep 1; done
           cd web && npm run e2e
