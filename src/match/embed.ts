@@ -16,10 +16,15 @@ export const localEmbedder: Embedder = async (texts) => {
     const { pipeline, env } = await import("@huggingface/transformers");
     env.localModelPath = MODELS_DIR;
     env.allowRemoteModels = false;
-    return (await pipeline("feature-extraction", MODEL, { dtype: "q8" })) as never;
+    // Small-server settings: one thread, and no memory arena (the arena grows to hundreds of MB on long texts).
+    const session_options = { intraOpNumThreads: 1, interOpNumThreads: 1, enableCpuMemArena: false, enableMemPattern: false };
+    return (await pipeline("feature-extraction", MODEL, { dtype: "q8", session_options } as never)) as never;
   })();
-  const out = await (await pipe)(texts, { pooling: "mean", normalize: true });
-  return texts.map((_, i) => out.data.slice(i * DIMS, (i + 1) * DIMS));
+  // One text at a time: padded batches of long postings use far more memory (about 550 MB vs 300 MB) and are no faster.
+  const run = await pipe;
+  const vectors: Float32Array[] = [];
+  for (const t of texts) vectors.push((await run([t], { pooling: "mean", normalize: true })).data.slice(0, DIMS));
+  return vectors;
 };
 
 export const toBytes = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength);

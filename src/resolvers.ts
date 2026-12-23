@@ -408,12 +408,13 @@ export const resolvers = {
       return ctx.db.all("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", [userId, first]);
     },
     stats: async (_: unknown, __: unknown, ctx: Context) => {
-      const r = await ctx.db.get<{ open_jobs: number; companies: number; last: string | Date | null }>(
+      const r = await ctx.db.get<{ open_jobs: number; companies: number; last: string | Date | null; matchable: number }>(
         `SELECT (SELECT COUNT(*)::int FROM jobs WHERE status = 'OPEN') AS open_jobs,
                 (SELECT COUNT(DISTINCT company_id)::int FROM jobs WHERE status = 'OPEN') AS companies,
-                (SELECT MAX(finished_at) FROM import_runs) AS last`,
+                (SELECT MAX(finished_at) FROM import_runs) AS last,
+                (SELECT COUNT(*)::int FROM jobs WHERE status = 'OPEN' AND embedding_v IS NOT NULL) AS matchable`,
       );
-      return { openJobs: r!.open_jobs, companies: r!.companies, lastImportAt: iso(r!.last) };
+      return { openJobs: r!.open_jobs, companies: r!.companies, lastImportAt: iso(r!.last), matchableJobs: r!.matchable };
     },
     myJobs: async (_: unknown, __: unknown, ctx: Context) => {
       const me = await requireEmployer(ctx);

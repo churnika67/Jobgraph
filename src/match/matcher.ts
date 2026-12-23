@@ -57,11 +57,11 @@ export class Matcher {
   get size() { return this.vecs.size; }
 
   /** Embeds open jobs that have no vector yet (or one from an older version). Returns how many it embedded. */
-  fill(opts: { batch?: number; max?: number; pauseMs?: number } = {}): Promise<number> {
+  fill(opts: { batch?: number; max?: number; pauseMs?: number; dutyCycle?: number } = {}): Promise<number> {
     return (this.filling ??= this.doFill(opts).finally(() => { this.filling = null; }));
   }
 
-  private async doFill({ batch = 16, max = Infinity, pauseMs = 0 }: { batch?: number; max?: number; pauseMs?: number }) {
+  private async doFill({ batch = 16, max = Infinity, pauseMs = 0, dutyCycle = 1 }: { batch?: number; max?: number; pauseMs?: number; dutyCycle?: number }) {
     await this.ready();
     let done = 0;
     while (done < max) {
@@ -69,13 +69,16 @@ export class Matcher {
         `SELECT id, title, description_text FROM jobs WHERE status = 'OPEN' AND (embedding_v IS DISTINCT FROM ?)
          ORDER BY posted_at DESC, id DESC LIMIT ?`, [MATCH_VERSION, Math.min(batch, max - done)]);
       if (!rows.length) break;
+      const started = Date.now();
       const out = await this.embed(rows.map((r) => jobText(r.title, r.description_text)));
+      // On a small shared CPU, rest in proportion to the work so requests stay responsive.
+      const rest = dutyCycle < 1 ? ((Date.now() - started) * (1 - dutyCycle)) / dutyCycle : 0;
       for (let i = 0; i < rows.length; i++) {
         await this.db.run("UPDATE jobs SET embedding = ?, embedding_v = ? WHERE id = ?", [toBytes(out[i]), MATCH_VERSION, rows[i].id]);
         this.vecs.set(rows[i].id, out[i]);
       }
       done += rows.length;
-      if (pauseMs) await new Promise((r) => setTimeout(r, pauseMs));
+      if (pauseMs || rest) await new Promise((r) => setTimeout(r, pauseMs + rest));
     }
     // Closed jobs drop out.
     if (done) {

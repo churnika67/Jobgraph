@@ -207,7 +207,13 @@ export const typeDefs = /* GraphQL */ `
   type JobEdge { cursor: String!, node: Job! }
   type JobConnection { edges: [JobEdge!]!, pageInfo: PageInfo!, totalCount: Int! }
   type StatusCount { status: ApplicationStatus!, count: Int! }
-  type Stats { openJobs: Int!, companies: Int!, lastImportAt: String }
+  type Stats {
+    openJobs: Int!
+    companies: Int!
+    lastImportAt: String
+    """Open jobs ready for resume matching."""
+    matchableJobs: Int!
+  }
 
   input JobFilter {
     "Full-text search over title, team and description."

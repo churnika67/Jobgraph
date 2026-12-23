@@ -10,7 +10,7 @@ RUN npm run build
 # Runtime stage: production dependencies and compiled JavaScript only.
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production PORT=4000
+ENV NODE_ENV=production PORT=4000 MALLOC_ARENA_MAX=2
 COPY package.json package-lock.json ./
 # The ONNX runtime ships GPU and other-platform builds; this server runs on CPU only.
 RUN npm ci --omit=dev \

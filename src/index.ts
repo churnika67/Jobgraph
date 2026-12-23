@@ -55,7 +55,7 @@ async function embedJobs() {
   try {
     const t = Date.now();
     let total = 0;
-    for (let n; (n = await matcher.fill({ batch: 8, max: 200, pauseMs: 250 })); ) total += n;
+    for (let n; (n = await matcher.fill({ batch: 4, max: 200, dutyCycle: 0.5 })); ) total += n;
     if (total) console.log(`Embedded ${total} jobs for matching in ${Math.round((Date.now() - t) / 1000)} s (${matcher.size} ready).`);
   } catch (e) {
     console.error("Job embedding failed:", e);
