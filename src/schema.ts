@@ -30,6 +30,8 @@ export const typeDefs = /* GraphQL */ `
     applicationCount: Int!
     "Share of this job's skills the signed-in user has, from 0 to 1. Null when signed out."
     matchScore: Float
+    "The signed-in user's application status for this job, or null if they have not applied."
+    myStatus: ApplicationStatus
   }
 
   type Application {

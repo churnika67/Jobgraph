@@ -48,13 +48,17 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
         return new GraphQLError(message, { extensions: { code: "INTERNAL_SERVER_ERROR" } });
       },
     },
-    context: ({ request }) => ({
+    cors: { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",") : "*", credentials: false },
+    context: ({ request }) => {
+      const userId = userIdFromHeader(request.headers.get("authorization"));
+      return {
       db,
-      userId: userIdFromHeader(request.headers.get("authorization")),
-      loaders: batching ? createLoaders(db) : createNaiveLoaders(db),
+      userId,
+      loaders: batching ? createLoaders(db, userId) : createNaiveLoaders(db, userId),
       pubsub,
       rateLimiter,
       llmParser: opts.llmParser,
-    }),
+      };
+    },
   });
 }

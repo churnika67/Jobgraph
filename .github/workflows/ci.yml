@@ -18,3 +18,28 @@ jobs:
       - run: npm run eval -- test
       - run: npm run eval -- hard
       - run: RUNS=100 npm run bench
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: web
+      - run: npm run typecheck && npm test && npm run build
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: End-to-end live update test
+        run: |
+          PORT=4000 npx tsx src/index.ts &
+          (cd web && npx vite preview --port 4173 --strictPort &)
+          for i in $(seq 1 60); do curl -sf localhost:4173 >/dev/null && curl -s localhost:4000/graphql >/dev/null && break; sleep 1; done
+          cd web && npm run e2e

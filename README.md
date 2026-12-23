@@ -1,6 +1,8 @@
 # JobGraph
 
-A GraphQL API for a job application tracker, built with TypeScript, Node.js, GraphQL Yoga and SQLite.
+A full-stack job application tracker: a GraphQL API (TypeScript, Node.js, GraphQL Yoga, SQLite) and a React web app with a live pipeline board.
+
+![Live pipeline board](docs/board.png)
 
 Job seekers can search jobs in plain English, see how well each job matches their skills, apply, move each application through a hiring pipeline, and get live updates when an application changes. The project focuses on the problems that show up in real GraphQL APIs: N+1 queries, pagination, real-time updates, auth and ownership checks, input validation, abuse limits, and safe error handling.
 
@@ -19,6 +21,23 @@ Job seekers can search jobs in plain English, see how well each job matches thei
 - **Error handling**: client errors return a code (`BAD_USER_INPUT`, `UNAUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `QUERY_TOO_EXPENSIVE`). Anything else is masked as `INTERNAL_SERVER_ERROR` so SQL or stack details never leak.
 - **31 integration tests** (Vitest) run against the real GraphQL server. GitHub Actions CI runs type checking, tests, the production build, the search evals and the benchmark.
 - **Dockerfile** (multi-stage: compile TypeScript, then run with production dependencies only).
+
+
+## Web app (`web/`)
+
+React 19 + TypeScript + Vite, with a small hand-written GraphQL client (no client library) so the data flow is easy to follow.
+
+- **Plain-English search** with a line that shows how the query was understood (for example `remote: true`, `minSalary: 150000`, `skill: Python`), the parser used, and a skill match score on every job.
+- **Pipeline board** with Applied, Interview, Offer and Rejected columns. Buttons only offer the moves the API allows, and applying from search adds the card at once.
+- **Live updates.** The app holds a GraphQL subscription open over Server-Sent Events. Open the app in two windows as the same user: a change in one appears in the other within a moment, with no reload.
+- **Tests.** Component tests (Vitest + Testing Library) cover sign-in errors, search, apply and status moves. An end-to-end test (Playwright) signs in twice against the real API, applies and moves a job in one window, and checks that the other window updates live. Both run in CI.
+
+```bash
+npm run dev                  # API on :4000
+cd web && npm install && npm run dev   # web app on :5173 (proxies /graphql to :4000)
+```
+
+Demo sign-in: `user1@example.com` to `user5@example.com`, password `demo-password`. Set `VITE_API_URL` to point the web app at a deployed API, and `CORS_ORIGIN` on the API to the web app's URL.
 
 ## Run it
 

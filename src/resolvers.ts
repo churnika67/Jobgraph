@@ -208,6 +208,7 @@ export const resolvers = {
     company: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.company.load(j.company_id),
     skills: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.skills.load(j.id),
     applicationCount: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.applicationCount.load(j.id),
+    myStatus: (j: JobRow, _: unknown, ctx: Context) => ctx.loaders.myStatus.load(j.id),
     matchScore: async (j: JobRow, _: unknown, ctx: Context) => {
       if (ctx.userId == null) return null;
       const user = ctx.db.prepare("SELECT skills FROM users WHERE id = ?").get(ctx.userId) as { skills: string };

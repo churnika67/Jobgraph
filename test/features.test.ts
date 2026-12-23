@@ -92,6 +92,19 @@ describe("real-time subscription", () => {
   });
 });
 
+describe("my status on each job", () => {
+  it("shows the signed-in user's status and null for jobs they have not applied to", async () => {
+    const { gql, login } = setup();
+    const token = await login(1);
+    const mine = await gql(`{ me { applications { status job { id } } } }`, {}, token);
+    const byJob = new Map(mine.data.me.applications.map((a: any) => [a.job.id, a.status]));
+    const r = await gql(`{ jobs(first: 50){ edges{ node{ id myStatus } } } }`, {}, token);
+    for (const { node } of r.data.jobs.edges) expect(node.myStatus).toBe(byJob.get(node.id) ?? null);
+    const anon = await gql(`{ jobs(first: 5){ edges{ node{ myStatus } } } }`);
+    for (const { node } of anon.data.jobs.edges) expect(node.myStatus).toBeNull();
+  });
+});
+
 describe("plain-English search", () => {
   it("turns a sentence into a filter and returns matching jobs", async () => {
     const { gql } = setup();
