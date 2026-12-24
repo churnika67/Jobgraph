@@ -24,4 +24,4 @@ COPY scripts/fetch-model.mjs ./scripts/
 RUN node scripts/fetch-model.mjs
 USER node
 EXPOSE 4000
-CMD ["node", "dist/index.js"]
+CMD ["node", "--max-old-space-size=200", "dist/index.js"]

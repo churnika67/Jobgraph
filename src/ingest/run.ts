@@ -1,11 +1,11 @@
 import type { DB } from "../db.js";
 import { BOARDS, type Board } from "./sources.js";
-import { fetchGreenhouse, fetchLever, type Fetch } from "./boards.js";
+import { fetchAshby, fetchGreenhouse, fetchLever, fetchSmartRecruiters, type Fetch, type Keep } from "./boards.js";
 import type { NormalizedJob } from "./normalize.js";
 import { fillRequirements } from "../eligibility/fill.js";
 import { h1bKey } from "../h1b.js";
 
-export type ImportResult = { boards: number; seen: number; inserted: number; updated: number; closed: number; errors: string[] };
+export type ImportResult = { boards: number; seen: number; inserted: number; updated: number; closed: number; pruned: number; errors: string[] };
 
 const BATCH = 100;
 
@@ -61,17 +61,23 @@ async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJo
 }
 
 /** Imports every board. One failing board is recorded and skipped; it never stops the others. */
-export async function importJobs(db: DB, opts: { boards?: Board[]; fetchFn?: Fetch; log?: (m: string) => void } = {}): Promise<ImportResult> {
+export async function importJobs(db: DB, opts: { boards?: Board[]; fetchFn?: Fetch; log?: (m: string) => void; keep?: Keep } = {}): Promise<ImportResult> {
+  const keep = opts.keep ?? (() => true);
   const boards = opts.boards ?? BOARDS;
   const fetchFn = opts.fetchFn ?? (globalThis.fetch as unknown as Fetch);
   const log = opts.log ?? (() => {});
   const run = (await db.get<{ id: number }>("INSERT INTO import_runs DEFAULT VALUES RETURNING id"))!;
-  const result: ImportResult = { boards: 0, seen: 0, inserted: 0, updated: 0, closed: 0, errors: [] };
+  const result: ImportResult = { boards: 0, seen: 0, inserted: 0, updated: 0, closed: 0, pruned: 0, errors: [] };
   for (const board of boards) {
     try {
-      const { about, jobs } = board.source === "greenhouse" ? await fetchGreenhouse(board, fetchFn) : await fetchLever(board, fetchFn);
+      const fetched = board.source === "greenhouse" ? await fetchGreenhouse(board, fetchFn, keep)
+        : board.source === "lever" ? await fetchLever(board, fetchFn)
+        : board.source === "ashby" ? await fetchAshby(board, fetchFn, keep)
+        : await fetchSmartRecruiters(board, fetchFn, keep);
+      const about = fetched.about;
+      const jobs = fetched.jobs.filter((j) => keep(j.title, j.department));
       // A board that suddenly returns nothing is more likely an outage than every job closing at once.
-      if (jobs.length === 0) throw new Error("returned no jobs");
+      if (fetched.jobs.length === 0) throw new Error("returned no jobs");
       const r = await saveBoard(db, board, about, jobs);
       result.boards++;
       result.seen += jobs.length;
@@ -84,12 +90,28 @@ export async function importJobs(db: DB, opts: { boards?: Board[]; fetchFn?: Fet
       log(`${board.name}: failed (${e instanceof Error ? e.message : e})`);
     }
   }
+  result.pruned = await pruneJobs(db, keep);
   await fillRequirements(db);
   await db.run(
     "UPDATE import_runs SET finished_at = now(), boards = ?, seen = ?, inserted = ?, updated = ?, closed = ?, errors = ? WHERE id = ?",
     [result.boards, result.seen, result.inserted, result.updated, result.closed, result.errors.join("\n"), run.id],
   );
   return result;
+}
+
+/**
+ * Deletes imported jobs nobody needs any more, to stay inside a free database: closed for over 30 days,
+ * or closed and outside the roles JobGraph imports. Jobs someone applied to or saved are kept.
+ */
+export async function pruneJobs(db: DB, keep: Keep): Promise<number> {
+  const closed = await db.all<{ id: number; title: string; department: string; old: boolean }>(
+    `SELECT id, title, department, updated_at < now() - interval '30 days' AS old FROM jobs
+     WHERE status = 'CLOSED' AND source <> 'employer'
+       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id)
+       AND NOT EXISTS (SELECT 1 FROM saved_jobs s WHERE s.job_id = jobs.id)`);
+  const ids = closed.filter((j) => j.old || !keep(j.title, j.department)).map((j) => j.id);
+  for (let i = 0; i < ids.length; i += 1000) await db.run("DELETE FROM jobs WHERE id = ANY(?::int[])", [ids.slice(i, i + 1000)]);
+  return ids.length;
 }
 
 /** True when no import has finished in the last `hours` and none is running now. */
@@ -100,5 +122,9 @@ export async function importDue(db: DB, hours = 20): Promise<boolean> {
        EXISTS (SELECT 1 FROM import_runs WHERE finished_at IS NULL AND started_at > now() - interval '30 minutes') AS running`,
     [hours],
   );
-  return !r!.recent && !r!.running;
+  if (r!.running) return false;
+  if (!r!.recent) return true;
+  // A board added since the last import is imported right away.
+  const known = new Set((await db.all<{ slug: string }>("SELECT slug FROM companies WHERE source <> 'employer'")).map((c) => c.slug));
+  return BOARDS.some((b) => !known.has(b.token));
 }

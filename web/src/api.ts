@@ -158,7 +158,7 @@ export const Q = {
   login: `mutation($email:String!,$password:String!){ login(email:$email,password:$password){ token } }`,
   signUp: `mutation($input:SignUpInput!){ signUp(input:$input){ token } }`,
   search: `query($q:String!,$filter:JobFilter,$sort:JobSort,$after:String){ searchJobs(query:$q, filter:$filter, sort:$sort, first:20, after:$after){
-    parser filter { keywords titleContains location remote minSalary skill levels }
+    parser filter { keywords titleContains location remote minSalary skill levels company { name slug } } elsewhere { name url }
     jobs { totalCount pageInfo { endCursor hasNextPage } edges { node { ${SUMMARY} } } } } }`,
   job: `query($id:ID!){ job(id:$id){ ${JOB_FIELDS} } }`,
   company: `query($slug:String!,$after:String){ company(slug:$slug){ id name slug website about source openJobs

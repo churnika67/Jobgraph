@@ -13,7 +13,7 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 ## What it does
 
 **Can you get this job?**
-- Every posting is read for knockout rules: visa sponsorship (refused, refused only for H-1B, or offered), US citizenship, US person (export control), security clearance (active, or must obtain), graduation window, current-student only, and minimum years of experience. 6,162 of 8,681 open jobs state at least one.
+- Every posting is read for knockout rules: visa sponsorship (refused, refused only for H-1B, or offered), US citizenship, US person (export control), security clearance (active, or must obtain), graduation window, current-student only, and minimum years of experience. 6,162 of 8,681 open jobs state at least one (measured on December 23, 2026, before JobGraph narrowed to tech roles).
 - Add work authorization, graduation month, years of experience and clearance to your profile (only you can see them). Each job then shows **You can apply**, **Worth checking** (for example a soft "may not sponsor" line, or a 1 to 2 year experience gap), or **Not eligible**, with the reason and the quoted sentence.
 - **Jobs I can get** filters search to jobs that don't rule you out. The filter runs in SQL over the same rules as the verdict, and a test checks that they agree.
 
@@ -37,7 +37,8 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 - 1,499 of 8,681 open jobs have been up for more than 6 months, including new grad roles open for years. Those are flagged, talent-pool postings ("Join our talent community", "Evergreen") are labeled, and **Hide stale** removes both.
 
 **For job seekers**
-- Search about 8,600 open jobs from 38 companies (Stripe, Airbnb, Databricks, Figma, Coinbase, Palantir and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
+- Search about 13,700 open IT, software, data, product and design jobs from 171 companies (OpenAI, Stripe, DoorDash, Databricks, Snowflake, Cloudflare, Palantir, Jane Street and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
+- Name a company and the search goes straight to it: `doordash data engineer` shows DoorDash's data engineering jobs. Google, Amazon, Microsoft, Apple, Meta and other companies that publish no public job feed get a direct link to their own careers search, next to similar roles elsewhere.
 - Filter by experience level, job family, date posted, salary, remote, location and Easy Apply. Filters live in the URL, so searches can be shared.
 - Upload a resume (PDF or text). Skills are read from it, and every job shows a skill match and the skills that are missing.
 - **Easy Apply** to jobs posted on JobGraph with the profile and resume. For jobs imported from company sites, apply there and track the application here.
@@ -60,13 +61,13 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 |---|---|
 | API | TypeScript, Node.js 22, GraphQL Yoga (queries, mutations, file uploads, subscriptions over Server-Sent Events), DataLoader, Zod, JWT + scrypt |
 | Database | PostgreSQL (Neon in production), versioned SQL migrations, full-text search with a weighted `tsvector` and a GIN index |
-| Job import | Greenhouse and Lever public job board APIs, HTML sanitizing, level, job family, salary and skill extraction |
+| Job import | Greenhouse, Lever, Ashby and SmartRecruiters public job board APIs, HTML sanitizing, level, job family, salary and skill extraction |
 | Web app | React 19, TypeScript, Vite, React Router, a small hand-written GraphQL client (fetch, multipart upload, SSE with reconnect) |
 | Tests | Vitest integration tests on PGlite (in-process PostgreSQL) and on PostgreSQL 16, Testing Library component tests, Playwright end-to-end test |
 | Hosting | Render (API, Docker), Vercel (web), Neon (database), GitHub Actions (CI and a daily refresh), all on free tiers |
 
 ### Real jobs
-`src/ingest/` pulls every board in `src/ingest/sources.ts`, cleans the HTML, and works out level (`levelFromTitle`), job family, remote, salary (from pay ranges or the text) and skills. It upserts on `(company, source, external_id)` and only writes rows that changed, so a refresh of 8,600 jobs is cheap; jobs that disappear from a board are closed. One failing board never stops the others. The server imports on start when the last run is over 20 hours old, then checks hourly; a GitHub Actions job wakes the free server daily. Run it by hand with `npm run import`.
+`src/ingest/` pulls every board in `src/ingest/sources.ts`, cleans the HTML, and works out level (`levelFromTitle`), job family, remote, salary (from pay ranges or the text) and skills. It upserts on `(company, source, external_id)` and only writes rows that changed, so a refresh of 13,700 jobs is cheap; jobs that disappear from a board are closed. Only IT, software, data, product and design roles are kept (`isTechRole`), and closed jobs nobody saved or applied to are removed after 30 days, which keeps the database inside a free 0.5 GB plan. Boards with thousands of jobs (SpaceX) are fetched job by job instead of as one 43 MB response, so an import peaks at about 260 MB of memory. One failing board never stops the others. The server imports on start when the last run is over 20 hours old, then checks hourly; a GitHub Actions job wakes the free server daily. Run it by hand with `npm run import`.
 
 ### Eligibility
 `src/eligibility/extract.ts` splits the posting into sentences and applies rules for each knockout type, with guards against the common false alarms (event "sponsors", employer-sponsored benefits, export licenses, "a plus" or "not required" clearances, "named a best workplace for 5 years"). Each rule keeps its sentence. The result is stored as JSONB on the job, with a flat summary (tags, graduation window, minimum years) for SQL filtering, and versioned so a better extractor re-reads every job on the next start. `src/eligibility/check.ts` turns rules plus a profile into checks (PASS, WARN, FAIL, UNKNOWN) and a verdict, and builds the matching SQL filter. Missing profile fields never guess: they ask the user to fill them in.

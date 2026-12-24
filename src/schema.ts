@@ -245,12 +245,19 @@ export const typeDefs = /* GraphQL */ `
     minSalary: Int
     skill: String
     levels: [Level!]
+    "The company named in the search, if JobGraph has its jobs."
+    company: Company
   }
+
+  "A company that posts jobs only on its own careers site, with a link to search there."
+  type ElsewhereLink { name: String!, url: String! }
 
   type SearchResult {
     parser: String!
     filter: ParsedFilter!
     jobs: JobConnection!
+    "Set when the search names a company whose jobs are only on its own site (for example Google)."
+    elsewhere: ElsewhereLink
   }
 
   type AuthPayload { token: String!, user: User! }

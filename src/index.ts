@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { openDb, seed } from "./db.js";
 import { buildServer } from "./server.js";
 import { importDue, importJobs } from "./ingest/run.js";
+import { isTechRole } from "./ingest/normalize.js";
 import { fillRequirements } from "./eligibility/fill.js";
 import { linkCompanies, loadH1b } from "./h1b.js";
 import { Matcher } from "./match/matcher.js";
@@ -35,8 +36,8 @@ async function refreshJobs() {
   importing = true;
   try {
     if (await importDue(db)) {
-      const r = await importJobs(db);
-      console.log(`Imported jobs: ${r.boards} boards, ${r.seen} seen, ${r.inserted} new, ${r.updated} changed, ${r.closed} closed.`);
+      const r = await importJobs(db, { keep: isTechRole });
+      console.log(`Imported jobs: ${r.boards} boards, ${r.seen} seen, ${r.inserted} new, ${r.updated} changed, ${r.closed} closed, ${r.pruned} removed.`);
       if (r.errors.length) console.log(`Import errors: ${r.errors.join("; ")}`);
     }
   } catch (e) {

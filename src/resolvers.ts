@@ -14,6 +14,7 @@ import type { PubSub } from "./pubsub.js";
 import type { RateLimiter } from "./limits.js";
 import { categoryOf, extractSkills, levelFromTitle } from "./ingest/normalize.js";
 import { readResume, RESUME_MAX_BYTES } from "./resume.js";
+import { findCompany } from "./search/companies.js";
 import type { Matcher } from "./match/matcher.js";
 
 type Sort = "NEWEST" | "RELEVANCE" | "BEST_MATCH";
@@ -372,21 +373,30 @@ export const resolvers = {
       if (query.length > 300) throw err("Search must be 300 characters or fewer.", "BAD_USER_INPUT");
       let parser = "rules";
       let parsed: JobFilter = {};
-      if (query) {
+      // A company name in the search ("doordash data engineer") goes straight to that company.
+      const named = args.filter?.company ? null : await findCompany(ctx.db, query);
+      const text = named ? named.rest : query;
+      if (text) {
         if (ctx.llmParser) {
           try {
-            parsed = await ctx.llmParser(query);
+            parsed = await ctx.llmParser(text);
             parser = "llm";
           } catch {
-            parsed = parseWithRules(query);
+            parsed = parseWithRules(text);
             parser = "rules-fallback";
           }
-        } else parsed = parseWithRules(query);
+        } else parsed = parseWithRules(text);
       }
+      if (named?.slug) parsed.company = named.slug;
       // Filters the user picked in the UI win over what the sentence said.
       const explicit = Object.fromEntries(Object.entries(args.filter ?? {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
       const filter = { ...parsed, ...explicit };
-      return { parser, filter: parsed, jobs: await listJobs(ctx, filter, args.sort, args.first, args.after) };
+      // A company with no public feed (Google, Amazon...): its jobs are not here, so say where they are.
+      if (named?.elsewhere && !Object.keys(parsed).length) parsed.keywords = named.rest || null;
+      return {
+        parser, filter: parsed, elsewhere: named?.elsewhere ?? null,
+        jobs: await listJobs(ctx, filter, args.sort, args.first, args.after),
+      };
     },
     companies: (_: unknown, __: unknown, ctx: Context) =>
       ctx.db.all(
@@ -669,6 +679,9 @@ export const resolvers = {
       ctx.userId !== u.id ? 0 : (await ctx.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = ? AND read_at IS NULL", [u.id]))!.n,
   },
 
+  ParsedFilter: {
+    company: (f: JobFilter, _: unknown, ctx: Context) => (f.company ? ctx.db.get("SELECT * FROM companies WHERE slug = ?", [f.company]) : null),
+  },
   Company: {
     sponsorship: (c: { id: number }, _: unknown, ctx: Context) => ctx.loaders.sponsorship.load(c.id),
     openJobs: (c: { id: number }, _: unknown, ctx: Context) => ctx.loaders.openJobs.load(c.id),

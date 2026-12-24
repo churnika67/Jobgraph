@@ -8,6 +8,7 @@ import { JobDetail } from "../components/JobDetail";
 interface Result {
   parser: string;
   filter: Record<string, unknown>;
+  elsewhere?: { name: string; url: string } | null;
   jobs: { totalCount: number; pageInfo: { endCursor: string | null; hasNextPage: boolean }; edges: { node: JobSummary }[] };
 }
 
@@ -131,7 +132,7 @@ export function JobsPage() {
               <>
                 <strong>{result.jobs.totalCount.toLocaleString()} {q ? `results for “${q}”` : "open jobs"}</strong>
                 {q && understood.length > 0 && (
-                  <p className="muted small" data-testid="understood">Understood as {understood.map(([k, v]) => <code key={k}>{`${k}: ${Array.isArray(v) ? v.join("/") : v}`}</code>)}</p>
+                  <p className="muted small" data-testid="understood">Understood as {understood.map(([k, v]) => <code key={k}>{`${k}: ${Array.isArray(v) ? v.join("/") : typeof v === "object" ? (v as { name: string }).name : v}`}</code>)}</p>
                 )}
                 {!q && stats && (
                   <p className="muted small">Real jobs from {stats.companies} companies' career sites{stats.lastImportAt ? `, refreshed ${ago(stats.lastImportAt)}` : ""}.</p>
@@ -146,6 +147,13 @@ export function JobsPage() {
               </select>
             )}
           </div>
+          {result?.elsewhere && (
+            <div className="elsewhere" role="note">
+              <b>{result.elsewhere.name} posts its jobs only on its own careers site.</b>{" "}
+              <a href={result.elsewhere.url} target="_blank" rel="noopener noreferrer">Search {result.elsewhere.name} careers ↗</a>
+              <span className="muted small"> Below: similar roles at companies JobGraph covers.</span>
+            </div>
+          )}
           {error && <p className="error pad" role="alert">{error}</p>}
           {result && jobs.length === 0 && !loading && (
             <div className="empty-state"><p>No jobs match. Try fewer filters or different words.</p></div>

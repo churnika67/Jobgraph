@@ -20,6 +20,14 @@ export function categoryOf(title: string, department = ""): Category {
   return "OTHER";
 }
 
+const TECH_EXTRA = /\b(it\b|information technology|systems? admin|sysadmin|network|help ?desk|desktop support|technical support|tech support|security|cyber|qa\b|quality assurance|test(ing)? engineer|sdet|solutions? (engineer|architect)|sales engineer|customer engineer|support engineer|technical account|developer (advocate|relations)|database|cloud|technical writer)/i;
+
+/** IT, software, data, product and design roles: what JobGraph is for. Other roles are not imported. */
+export function isTechRole(title: string, department = ""): boolean {
+  const c = categoryOf(title, department);
+  return c === "ENGINEERING" || c === "DATA_AI" || c === "PRODUCT" || c === "DESIGN" || TECH_EXTRA.test(title);
+}
+
 /** A job in one shape, whichever board it came from. */
 export type NormalizedJob = {
   externalId: string;
