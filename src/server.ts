@@ -7,6 +7,7 @@ import { createLoaders, createNaiveLoaders } from "./loaders.js";
 import { userIdFromHeader } from "./auth.js";
 import { makePubSub } from "./pubsub.js";
 import { RateLimiter, queryCost, costError } from "./limits.js";
+import type { Fetch } from "./ingest/boards.js";
 import type { JobFilter } from "./search/vocab.js";
 import type { DB } from "./db.js";
 import { Matcher } from "./match/matcher.js";
@@ -22,6 +23,8 @@ export type ServerOptions = {
   maxCost?: number;
   /** Resume matcher, or a function that makes one for the database (tests use this to reach it). */
   matcher?: Matcher | ((db: DB) => Matcher);
+  /** How company lookups reach the job feeds (tests pass a fake). */
+  fetchFn?: Fetch;
 };
 
 const ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()) : null;
@@ -98,7 +101,11 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
     cors: { origin: ORIGINS ?? "*", credentials: false },
     context: ({ request }) => {
       const userId = userIdFromHeader(request.headers.get("authorization"));
+      // Render puts the caller's address first in x-forwarded-for.
+      const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
       return {
+      ip,
+      fetchFn: opts.fetchFn,
       db,
       userId,
       loaders: batching ? createLoaders(db, userId) : createNaiveLoaders(db, userId),

@@ -258,6 +258,18 @@ export const typeDefs = /* GraphQL */ `
     jobs: JobConnection!
     "Set when the search names a company whose jobs are only on its own site (for example Google)."
     elsewhere: ElsewhereLink
+    "Words in the search that may name a company JobGraph hasn't imported yet. Call lookupCompany to fetch its jobs."
+    lookupName: String
+  }
+
+  enum LookupStatus { FOUND, NOT_FOUND }
+
+  "The result of looking a company up on the public job feeds."
+  type CompanyLookup {
+    status: LookupStatus!
+    company: Company
+    "Jobs imported for it (technical roles only)."
+    jobs: Int!
   }
 
   type AuthPayload { token: String!, user: User! }
@@ -307,6 +319,8 @@ export const typeDefs = /* GraphQL */ `
   }
 
   type Mutation {
+    "Finds the company a search names on the public job feeds (Greenhouse, Lever, Ashby, SmartRecruiters, Workday, amazon.jobs) and imports its jobs."
+    lookupCompany(query: String!): CompanyLookup!
     signUp(input: SignUpInput!): AuthPayload!
     login(email: String!, password: String!): AuthPayload!
     updateProfile(input: ProfileInput!): User!

@@ -11,7 +11,10 @@ import { hashPassword, signToken, verifyPassword } from "./auth.js";
 import { parseWithRules } from "./search/rules.js";
 import type { JobFilter, Level } from "./search/vocab.js";
 import type { PubSub } from "./pubsub.js";
-import type { RateLimiter } from "./limits.js";
+import { RateLimiter } from "./limits.js";
+import type { Fetch } from "./ingest/boards.js";
+import { candidatePhrases, lookupCompany } from "./search/discover.js";
+import { isTechRole } from "./ingest/normalize.js";
 import { categoryOf, extractSkills, levelFromTitle } from "./ingest/normalize.js";
 import { readResume, RESUME_MAX_BYTES } from "./resume.js";
 import { findCompany } from "./search/companies.js";
@@ -27,7 +30,12 @@ export type Context = {
   rateLimiter: RateLimiter;
   llmParser: ((query: string) => Promise<JobFilter>) | undefined;
   matcher: Matcher;
+  ip: string;
+  fetchFn: Fetch | undefined;
 };
+
+// Company lookups call outside job feeds, so each caller gets a few per minute.
+const lookupLimiter = new RateLimiter(6, 60_000);
 
 /** Job columns for lists. The description and search vector are large, so they are loaded only when asked for. */
 const JOB_COLS = `jobs.id, jobs.company_id, jobs.title, jobs.location, jobs.remote, jobs.salary_min, jobs.salary_max, jobs.posted_at,
@@ -395,6 +403,8 @@ export const resolvers = {
       if (named?.elsewhere && !Object.keys(parsed).length) parsed.keywords = named.rest || null;
       return {
         parser, filter: parsed, elsewhere: named?.elsewhere ?? null,
+        // No company recognized, but the search starts with words that could be one: the app can look it up.
+        lookupName: named ? null : candidatePhrases(query)[0] ?? null,
         jobs: await listJobs(ctx, filter, args.sort, args.first, args.after),
       };
     },
@@ -442,6 +452,18 @@ export const resolvers = {
   },
 
   Mutation: {
+    lookupCompany: async (_: unknown, { query }: { query: string }, ctx: Context) => {
+      if (query.length > 300) throw err("Search must be 300 characters or fewer.", "BAD_USER_INPUT");
+      if (!lookupLimiter.take(ctx.userId ?? ctx.ip ?? "anon")) throw err("Too many company lookups. Try again in a minute.", "RATE_LIMITED");
+      let r;
+      try {
+        r = await lookupCompany(ctx.db, query, { fetchFn: ctx.fetchFn, keep: isTechRole });
+      } catch (e) {
+        throw err(e instanceof Error && e.message.startsWith("Too many") ? e.message : "Couldn't reach the job feeds. Try again.", "RATE_LIMITED");
+      }
+      const company = r.slug ? await ctx.db.get("SELECT id, name, slug, website, about, source FROM companies WHERE slug = ?", [r.slug]) : null;
+      return { status: r.status, company, jobs: r.jobs };
+    },
     signUp: async (_: unknown, { input }: { input: unknown }, ctx: Context) => {
       const i = parse(signUpSchema, input);
       limit(ctx, `signup:${i.email}`);

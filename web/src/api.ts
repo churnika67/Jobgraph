@@ -158,9 +158,10 @@ export const Q = {
   login: `mutation($email:String!,$password:String!){ login(email:$email,password:$password){ token } }`,
   signUp: `mutation($input:SignUpInput!){ signUp(input:$input){ token } }`,
   search: `query($q:String!,$filter:JobFilter,$sort:JobSort,$after:String){ searchJobs(query:$q, filter:$filter, sort:$sort, first:20, after:$after){
-    parser filter { keywords titleContains location remote minSalary skill levels company { name slug } } elsewhere { name url }
+    parser filter { keywords titleContains location remote minSalary skill levels company { name slug } } elsewhere { name url } lookupName
     jobs { totalCount pageInfo { endCursor hasNextPage } edges { node { ${SUMMARY} } } } } }`,
   job: `query($id:ID!){ job(id:$id){ ${JOB_FIELDS} } }`,
+  lookup: `mutation($q:String!){ lookupCompany(query:$q){ status jobs company { name slug } } }`,
   company: `query($slug:String!,$after:String){ company(slug:$slug){ id name slug website about source openJobs
     sponsorship { fiscalYear filings entryLevel topTitles employerNames families { category filings entryLevel medianWage } }
     jobs(first:20, after:$after){ totalCount pageInfo { endCursor hasNextPage } edges { node { ${SUMMARY} } } } } }`,

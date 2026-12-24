@@ -2,12 +2,13 @@ import * as he from "he";
 import type { Board } from "./sources.js";
 import { categoryOf, cleanHtml, extractSkills, htmlToText, isRemote, isoDay, levelFromTitle, salaryFromText, type NormalizedJob } from "./normalize.js";
 
-export type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
+export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) =>
+  Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 /** Decides which postings to keep, by title and department. */
 export type Keep = (title: string, department: string) => boolean;
 
-async function getJson(fetchFn: Fetch, url: string) {
-  const res = await fetchFn(url);
+async function getJson(fetchFn: Fetch, url: string, init?: Parameters<Fetch>[1]) {
+  const res = await fetchFn(url, init);
   if (!res.ok) throw new Error(`${url} returned ${res.status}`);
   return res.json();
 }
@@ -189,6 +190,108 @@ export async function fetchSmartRecruiters(board: Board, fetchFn: Fetch, keep: K
       descriptionHtml: html,
       descriptionText: text,
       skills: extractSkills(p.name, text),
+    });
+  }
+  return { about: "", jobs };
+}
+
+type AmazonJob = {
+  id_icims: string; title: string; job_path: string; posted_date: string; normalized_location?: string; location?: string;
+  country_code?: string; job_category?: string; job_schedule_type?: string; description?: string;
+  basic_qualifications?: string; preferred_qualifications?: string;
+};
+
+/** Amazon's technical job families on amazon.jobs. */
+const AMAZON_CATEGORIES = ["software-development", "machine-learning-science", "data-science", "research-science",
+  "business-intelligence", "database-administration", "solutions-architect", "systems-quality-security-engineering",
+  "hardware-development", "it-support-engineering"];
+
+/** amazon.jobs: Amazon's own public job search, which returns full job text. US jobs in technical families only. */
+export async function fetchAmazon(board: Board, fetchFn: Fetch, keep: Keep = () => true, max = 1500): Promise<{ about: string; jobs: NormalizedJob[] }> {
+  const cats = AMAZON_CATEGORIES.map((c) => `category%5B%5D=${c}`).join("&");
+  const list: AmazonJob[] = [];
+  for (let offset = 0; offset < max; offset += 100) {
+    const page = await getJson(fetchFn, `https://www.amazon.jobs/en/search.json?result_limit=100&offset=${offset}&country=USA&sort=recent&${cats}`);
+    list.push(...(page.jobs as AmazonJob[]));
+    if (offset + 100 >= page.hits || !page.jobs.length) break;
+  }
+  const seen = new Set<string>();
+  const jobs = list.filter((j) => !seen.has(j.id_icims) && seen.add(j.id_icims) && keep(j.title, j.job_category ?? "")).map((j): NormalizedJob => {
+    const section = (t: string, h?: string) => (h ? `<h3>${t}</h3><p>${h}</p>` : "");
+    const html = cleanHtml(section("About the role", j.description) + section("Basic qualifications", j.basic_qualifications)
+      + section("Preferred qualifications", j.preferred_qualifications));
+    const text = htmlToText(html);
+    const location = j.normalized_location?.trim() || j.location?.trim() || "Unspecified";
+    const salary = salaryFromText(text);
+    return {
+      externalId: j.id_icims,
+      title: j.title.trim(),
+      location,
+      remote: isRemote(location, j.title),
+      department: j.job_category ?? "",
+      employmentType: /\bintern/i.test(j.title) ? "Internship" : j.job_schedule_type === "part-time" ? "Part-time" : "Full-time",
+      level: levelFromTitle(j.title),
+      category: categoryOf(j.title, j.job_category),
+      salaryMin: salary?.min ?? null,
+      salaryMax: salary?.max ?? null,
+      postedAt: isoDay(Date.parse(j.posted_date) || Date.now()),
+      applyUrl: `https://www.amazon.jobs${j.job_path}`,
+      descriptionHtml: html,
+      descriptionText: text,
+      skills: extractSkills(j.title, text),
+    };
+  });
+  return { about: "", jobs };
+}
+
+type WorkdayPosting = { title: string; externalPath: string; locationsText?: string; postedOn?: string };
+
+/**
+ * Workday career sites (many large employers). The token is "tenant|wdN|site", from the site's address:
+ * https://<tenant>.<wdN>.myworkdayjobs.com/<site>. The list has titles only, so each kept job is fetched
+ * on its own, and only US jobs are kept.
+ */
+export async function fetchWorkday(board: Board, fetchFn: Fetch, keep: Keep = () => true, max = 1000): Promise<{ about: string; jobs: NormalizedJob[] }> {
+  const [tenant, wd, site] = board.token.split("|");
+  const host = `https://${tenant}.${wd}.myworkdayjobs.com`;
+  const api = `${host}/wday/cxs/${tenant}/${site}`;
+  const headers = { "content-type": "application/json", accept: "application/json" };
+  const list: WorkdayPosting[] = [];
+  for (let offset = 0; offset < max; offset += 20) {
+    const page = await getJson(fetchFn, `${api}/jobs`, { method: "POST", headers, body: JSON.stringify({ appliedFacets: {}, limit: 20, offset, searchText: "" }) });
+    list.push(...(page.jobPostings as WorkdayPosting[]));
+    // Workday reports the total on the first page only.
+    if (!page.jobPostings.length || (offset === 0 && page.total <= 20)) break;
+  }
+  const wanted = list.filter((p) => keep(p.title, ""));
+  const details = await pool(wanted, 4, (p) => getJson(fetchFn, `${api}${p.externalPath}`, { headers: { accept: "application/json" } }).catch(() => null));
+  const jobs: NormalizedJob[] = [];
+  for (const d of details) {
+    const j = d?.jobPostingInfo;
+    if (!j) continue;
+    const country = j.jobRequisitionLocation?.country?.alpha2Code ?? "";
+    const location = (j.location ?? "Unspecified").trim();
+    const remote = /remote/i.test(j.remoteType ?? "") || isRemote(location, j.title);
+    if (country !== "US" && !(remote && /united states|\bUS\b|USA/i.test(location))) continue;
+    const html = cleanHtml(j.jobDescription ?? "");
+    const text = htmlToText(html);
+    const salary = salaryFromText(text);
+    jobs.push({
+      externalId: j.jobReqId ?? j.id,
+      title: j.title.trim(),
+      location,
+      remote,
+      department: "",
+      employmentType: /\bintern/i.test(j.title) ? "Internship" : /part/i.test(j.timeType ?? "") ? "Part-time" : "Full-time",
+      level: levelFromTitle(j.title),
+      category: categoryOf(j.title),
+      salaryMin: salary?.min ?? null,
+      salaryMax: salary?.max ?? null,
+      postedAt: isoDay(j.startDate ? Date.parse(j.startDate) : Date.now()),
+      applyUrl: j.externalUrl ?? `${host}/${site}${j.externalPath ?? ""}`,
+      descriptionHtml: html,
+      descriptionText: text,
+      skills: extractSkills(j.title, text),
     });
   }
   return { about: "", jobs };

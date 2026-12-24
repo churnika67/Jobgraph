@@ -38,7 +38,9 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 
 **For job seekers**
 - Search about 13,700 open IT, software, data, product and design jobs from 171 companies (OpenAI, Stripe, DoorDash, Databricks, Snowflake, Cloudflare, Palantir, Jane Street and more) in plain English, such as `new grad data engineer in New York` or `remote ml engineer over 150k`. The results say how the query was understood.
-- Name a company and the search goes straight to it: `doordash data engineer` shows DoorDash's data engineering jobs. Google, Amazon, Microsoft, Apple, Meta and other companies that publish no public job feed get a direct link to their own careers search, next to similar roles elsewhere.
+- Name a company and the search goes straight to it: `doordash data engineer` shows DoorDash's data engineering jobs.
+- Name a company JobGraph doesn't have yet and it goes and finds it: the app asks Greenhouse, Lever, Ashby and SmartRecruiters for a board under that name, imports its tech jobs in a few seconds (`robinhood`, `coinbase`, `airbnb`), and keeps the company in the daily import from then on. Amazon (amazon.jobs) and Salesforce (Workday) are fetched the same way. A board's name must match the words searched, a name that found nothing isn't asked again for a day, and each visitor gets 6 lookups a minute.
+- Google, Microsoft, Apple, Meta and other companies that publish no public job feed get a direct link to their own careers search, next to similar roles elsewhere.
 - Filter by experience level, job family, date posted, salary, remote, location and Easy Apply. Filters live in the URL, so searches can be shared.
 - Upload a resume (PDF or text). Skills are read from it, and every job shows a skill match and the skills that are missing.
 - **Easy Apply** to jobs posted on JobGraph with the profile and resume. For jobs imported from company sites, apply there and track the application here.

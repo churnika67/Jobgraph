@@ -9,6 +9,7 @@ interface Result {
   parser: string;
   filter: Record<string, unknown>;
   elsewhere?: { name: string; url: string } | null;
+  lookupName?: string | null;
   jobs: { totalCount: number; pageInfo: { endCursor: string | null; hasNextPage: boolean }; edges: { node: JobSummary }[] };
 }
 
@@ -25,6 +26,8 @@ export function JobsPage() {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // A company JobGraph hasn't imported yet: looked up on the public job feeds, once per search.
+  const [lookup, setLookup] = useState<{ q: string; name: string; state: "checking" | "found" | "none"; jobs?: number; company?: string } | null>(null);
   const [stats, setStats] = useState<{ openJobs: number; companies: number; lastImportAt: string | null } | null>(null);
 
   const q = params.get("q") ?? "";
@@ -60,6 +63,8 @@ export function JobsPage() {
     try {
       const d = await gql<{ searchJobs: Result }>(Q.search, { q, filter, sort: params.get("sort") || null, after }, token);
       setResult(d.searchJobs);
+      const name = d.searchJobs.lookupName;
+      if (!after && name && lookup?.q !== q) void findCompany(name);
       const page = d.searchJobs.jobs.edges.map((e) => e.node);
       setJobs((prev) => (after ? [...prev, ...page] : page));
       if (!after && !params.get("job") && page[0] && window.innerWidth > 900) {
@@ -71,6 +76,18 @@ export function JobsPage() {
       setError(e instanceof Error ? e.message : "Search failed");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function findCompany(name: string) {
+    setLookup({ q, name, state: "checking" });
+    try {
+      const d = await gql<{ lookupCompany: { status: string; jobs: number; company: { name: string } | null } }>(Q.lookup, { q }, token);
+      const r = d.lookupCompany;
+      setLookup({ q, name, state: r.status === "FOUND" ? "found" : "none", jobs: r.jobs, company: r.company?.name });
+      if (r.status === "FOUND") void load(null);
+    } catch {
+      setLookup({ q, name, state: "none" });
     }
   }
 
@@ -152,6 +169,15 @@ export function JobsPage() {
               <b>{result.elsewhere.name} posts its jobs only on its own careers site.</b>{" "}
               <a href={result.elsewhere.url} target="_blank" rel="noopener noreferrer">Search {result.elsewhere.name} careers ↗</a>
               <span className="muted small"> Below: similar roles at companies JobGraph covers.</span>
+            </div>
+          )}
+          {lookup?.q === q && (
+            <div className="elsewhere" role="status" data-testid="lookup">
+              {lookup.state === "checking" && <b>Checking {lookup.name}'s careers page for open jobs…</b>}
+              {lookup.state === "found" && <b>Added {lookup.company}: {lookup.jobs} open tech jobs from its careers page.</b>}
+              {lookup.state === "none" && <span>No public job feed found for “{lookup.name}”.{" "}
+                <a href={`https://www.google.com/search?q=${encodeURIComponent(`${lookup.name} careers jobs`)}`} target="_blank" rel="noopener noreferrer">Find {lookup.name}'s careers page ↗</a>
+                <span className="muted small"> Below: the closest matches JobGraph has.</span></span>}
             </div>
           )}
           {error && <p className="error pad" role="alert">{error}</p>}

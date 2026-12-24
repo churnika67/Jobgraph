@@ -6,13 +6,11 @@ import type { DB } from "../db.js";
  */
 export const ELSEWHERE: { name: string; aliases: string[]; url: (q: string) => string }[] = [
   { name: "Google", aliases: ["google", "alphabet"], url: (q) => `https://www.google.com/about/careers/applications/jobs/results?q=${q}` },
-  { name: "Amazon", aliases: ["amazon", "aws", "amazon web services"], url: (q) => `https://www.amazon.jobs/en/search?base_query=${q}` },
   { name: "Microsoft", aliases: ["microsoft"], url: (q) => `https://jobs.careers.microsoft.com/global/en/search?q=${q}` },
   { name: "Apple", aliases: ["apple"], url: (q) => `https://jobs.apple.com/en-us/search?search=${q}` },
   { name: "Meta", aliases: ["meta", "facebook", "instagram", "whatsapp"], url: (q) => `https://www.metacareers.com/jobs?q=${q}` },
   { name: "Netflix", aliases: ["netflix"], url: (q) => `https://explore.jobs.netflix.net/careers?query=${q}` },
   { name: "NVIDIA", aliases: ["nvidia"], url: (q) => `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite?q=${q}` },
-  { name: "Salesforce", aliases: ["salesforce", "slack", "tableau"], url: (q) => `https://careers.salesforce.com/en/jobs/?search=${q}` },
   { name: "Adobe", aliases: ["adobe"], url: (q) => `https://careers.adobe.com/us/en/search-results?keywords=${q}` },
   { name: "IBM", aliases: ["ibm"], url: (q) => `https://www.ibm.com/careers/search?q=${q}` },
   { name: "Oracle", aliases: ["oracle"], url: (q) => `https://careers.oracle.com/jobs/#en/sites/jobsearch/requisitions?keyword=${q}` },
@@ -46,14 +44,16 @@ let cache: { at: number; list: { slug: string; name: string; keys: string[] }[] 
 
 async function companies(db: DB) {
   if (!cache || Date.now() - cache.at > 10 * 60_000) {
-    const rows = await db.all<{ slug: string; name: string }>(
-      "SELECT slug, name FROM companies WHERE EXISTS (SELECT 1 FROM jobs WHERE jobs.company_id = companies.id AND jobs.status = 'OPEN')");
+    // A company found by search also answers to the words that found it ("zephyr" for "Zephyr Labs").
+    const rows = await db.all<{ slug: string; name: string; phrases: string[] | null }>(
+      `SELECT slug, name, (SELECT array_agg(phrase) FROM company_lookups l WHERE l.token = companies.board_token) AS phrases
+       FROM companies WHERE EXISTS (SELECT 1 FROM jobs WHERE jobs.company_id = companies.id AND jobs.status = 'OPEN')`);
     cache = {
       at: Date.now(),
       list: rows.map((r) => {
         const n = norm(r.name.replace(/\(demo\)/i, ""));
         // "DoorDash" also matches "door dash"; "Scale AI" also matches "scale ai" and "scaleai".
-        return { slug: r.slug, name: r.name, keys: [...new Set([n, n.replace(/ /g, ""), norm(r.name.replace(/([a-z])([A-Z])/g, "$1 $2"))])].filter((k) => k.length >= 2) };
+        return { slug: r.slug, name: r.name, keys: [...new Set([n, n.replace(/ /g, ""), norm(r.name.replace(/([a-z])([A-Z])/g, "$1 $2")), ...(r.phrases ?? [])])].filter((k) => k.length >= 2) };
       }),
     };
   }

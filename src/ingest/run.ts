@@ -1,6 +1,6 @@
 import type { DB } from "../db.js";
 import { BOARDS, type Board } from "./sources.js";
-import { fetchAshby, fetchGreenhouse, fetchLever, fetchSmartRecruiters, type Fetch, type Keep } from "./boards.js";
+import { fetchAmazon, fetchAshby, fetchGreenhouse, fetchLever, fetchSmartRecruiters, fetchWorkday, type Fetch, type Keep } from "./boards.js";
 import type { NormalizedJob } from "./normalize.js";
 import { fillRequirements } from "../eligibility/fill.js";
 import { h1bKey } from "../h1b.js";
@@ -10,6 +10,9 @@ export type ImportResult = { boards: number; seen: number; inserted: number; upd
 const BATCH = 100;
 
 /** Writes one board's jobs: insert new ones, refresh changed ones, close the ones that disappeared. */
+/** The company's address in JobGraph: the board token, or the tenant name for a Workday site. */
+export const boardSlug = (b: Board) => (b.source === "workday" ? b.token.split("|")[0] : b.token);
+
 async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJob[]) {
   return db.tx(async (t) => {
     const company = (await t.get<{ id: number }>(
@@ -17,7 +20,7 @@ async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJo
        ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, website = EXCLUDED.website, h1b_keys = EXCLUDED.h1b_keys,
          about = CASE WHEN EXCLUDED.about <> '' THEN EXCLUDED.about ELSE companies.about END
        RETURNING id`,
-      [board.name, board.token, board.source, board.token, board.website, about, board.h1b ?? [h1bKey(board.name)]],
+      [board.name, boardSlug(board), board.source, board.token, board.website, about, board.h1b ?? [h1bKey(board.name)]],
     ))!;
     let inserted = 0;
     let updated = 0;
@@ -60,20 +63,45 @@ async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJo
   });
 }
 
+/** Fetches one board from whichever feed it is on. */
+export function fetchBoard(board: Board, fetchFn: Fetch, keep: Keep) {
+  switch (board.source) {
+    case "greenhouse": return fetchGreenhouse(board, fetchFn, keep);
+    case "lever": return fetchLever(board, fetchFn);
+    case "ashby": return fetchAshby(board, fetchFn, keep);
+    case "smartrecruiters": return fetchSmartRecruiters(board, fetchFn, keep);
+    case "workday": return fetchWorkday(board, fetchFn, keep);
+    case "amazon": return fetchAmazon(board, fetchFn, keep);
+  }
+}
+
+/** The built-in boards plus every board found by a company search. */
+export async function allBoards(db: DB): Promise<Board[]> {
+  const known = new Set(BOARDS.map((b) => b.token));
+  const found = await db.all<Board>("SELECT source, token, name, website FROM discovered_boards ORDER BY found_at");
+  return [...BOARDS, ...found.filter((b) => !known.has(b.token))];
+}
+
+/** Imports one board right away (a company found by search), outside the daily run. */
+export async function importBoard(db: DB, board: Board, fetchFn: Fetch, keep: Keep) {
+  const fetched = await fetchBoard(board, fetchFn, keep);
+  const jobs = fetched.jobs.filter((j) => keep(j.title, j.department));
+  const r = await saveBoard(db, board, fetched.about, jobs);
+  await fillRequirements(db);
+  return { jobs: jobs.length, ...r };
+}
+
 /** Imports every board. One failing board is recorded and skipped; it never stops the others. */
 export async function importJobs(db: DB, opts: { boards?: Board[]; fetchFn?: Fetch; log?: (m: string) => void; keep?: Keep } = {}): Promise<ImportResult> {
   const keep = opts.keep ?? (() => true);
-  const boards = opts.boards ?? BOARDS;
+  const boards = opts.boards ?? await allBoards(db);
   const fetchFn = opts.fetchFn ?? (globalThis.fetch as unknown as Fetch);
   const log = opts.log ?? (() => {});
   const run = (await db.get<{ id: number }>("INSERT INTO import_runs DEFAULT VALUES RETURNING id"))!;
   const result: ImportResult = { boards: 0, seen: 0, inserted: 0, updated: 0, closed: 0, pruned: 0, errors: [] };
   for (const board of boards) {
     try {
-      const fetched = board.source === "greenhouse" ? await fetchGreenhouse(board, fetchFn, keep)
-        : board.source === "lever" ? await fetchLever(board, fetchFn)
-        : board.source === "ashby" ? await fetchAshby(board, fetchFn, keep)
-        : await fetchSmartRecruiters(board, fetchFn, keep);
+      const fetched = await fetchBoard(board, fetchFn, keep);
       const about = fetched.about;
       const jobs = fetched.jobs.filter((j) => keep(j.title, j.department));
       // A board that suddenly returns nothing is more likely an outage than every job closing at once.
