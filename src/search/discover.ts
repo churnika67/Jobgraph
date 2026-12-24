@@ -5,13 +5,15 @@ import { boardSlug, importBoard } from "../ingest/run.js";
 import { SKILL_NAMES } from "../ingest/normalize.js";
 import { parseWithRules } from "./rules.js";
 import { forgetCompanies } from "./companies.js";
+import { h1bNames } from "../h1b.js";
 
 /**
  * Big employers whose jobs are on a feed that can't be found by guessing a name: amazon.jobs, and Workday
  * sites (their address has a server number and a site name in it). Imported the first time someone searches them.
  */
 export const KNOWN_FEEDS: { aliases: string[]; board: Board }[] = [
-  { aliases: ["amazon", "aws", "amazon web services"], board: { source: "amazon", token: "amazon", name: "Amazon", website: "https://www.amazon.jobs" } },
+  { aliases: ["amazon", "aws", "amazon web services"], board: { source: "amazon", token: "amazon", name: "Amazon", website: "https://www.amazon.jobs",
+    h1b: ["AMAZON COM SERVICES", "AMAZON WEB SERVICES", "AMAZON DEVELOPMENT CENTER U S", "AMAZON DATA SERVICES", "AMAZON ADVERTISING"] } },
   { aliases: ["salesforce", "slack", "tableau", "mulesoft"], board: { source: "workday", token: "salesforce|wd12|External_Career_Site", name: "Salesforce", website: "https://careers.salesforce.com" } },
 ];
 
@@ -113,10 +115,11 @@ export async function lookupCompany(db: DB, query: string, opts: { fetchFn?: Fet
         "INSERT INTO company_lookups (phrase, token) VALUES (?, ?) ON CONFLICT (phrase) DO UPDATE SET token = EXCLUDED.token, checked_at = now()",
         [phrase, found?.board.token ?? null]);
       if (!found) continue;
+      found.board.h1b ??= await h1bNames(db, found.board.name);
       const r = await importBoard(db, found.board, fetchFn, opts.keep);
       await db.run(
-        "INSERT INTO discovered_boards (token, source, name, website) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO NOTHING",
-        [found.board.token, found.board.source, found.board.name, found.board.website]);
+        "INSERT INTO discovered_boards (token, source, name, website, h1b) VALUES (?, ?, ?, ?, ?) ON CONFLICT (token) DO NOTHING",
+        [found.board.token, found.board.source, found.board.name, found.board.website, found.board.h1b ?? null]);
       forgetCompanies();
       return { status: "FOUND", name: found.board.name, slug: boardSlug(found.board), jobs: r.jobs };
     }

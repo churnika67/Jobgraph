@@ -2,7 +2,7 @@
 // the token is the name in the board's URL (boards.greenhouse.io/<token>, jobs.lever.co/<token>,
 // jobs.ashbyhq.com/<token>, jobs.smartrecruiters.com/<token>).
 export type Board = {
-  source: "greenhouse" | "lever" | "ashby" | "smartrecruiters" | "workday" | "amazon"; token: string; name: string; website: string;
+  source: "greenhouse" | "lever" | "ashby" | "smartrecruiters" | "workday" | "amazon" | "adzuna"; token: string; name: string; website: string;
   /** Legal employer names in the H-1B data, when they differ from the brand name. */
   h1b?: string[];
   /** Fetch each job on its own instead of one huge list (Greenhouse boards with thousands of jobs). */

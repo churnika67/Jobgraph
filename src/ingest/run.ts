@@ -1,9 +1,10 @@
 import type { DB } from "../db.js";
 import { BOARDS, type Board } from "./sources.js";
-import { fetchAmazon, fetchAshby, fetchGreenhouse, fetchLever, fetchSmartRecruiters, fetchWorkday, type Fetch, type Keep } from "./boards.js";
+import { fetchAdzuna, fetchAmazon, fetchAshby, fetchGreenhouse, fetchLever, fetchSmartRecruiters, fetchWorkday, type Fetch, type Keep } from "./boards.js";
 import type { NormalizedJob } from "./normalize.js";
 import { fillRequirements } from "../eligibility/fill.js";
-import { h1bKey } from "../h1b.js";
+import { h1bKey, h1bNames } from "../h1b.js";
+import { ELSEWHERE } from "../search/companies.js";
 
 export type ImportResult = { boards: number; seen: number; inserted: number; updated: number; closed: number; pruned: number; errors: string[] };
 
@@ -11,7 +12,10 @@ const BATCH = 100;
 
 /** Writes one board's jobs: insert new ones, refresh changed ones, close the ones that disappeared. */
 /** The company's address in JobGraph: the board token, or the tenant name for a Workday site. */
-export const boardSlug = (b: Board) => (b.source === "workday" ? b.token.split("|")[0] : b.token);
+export const boardSlug = (b: Board) =>
+  b.source === "workday" ? b.token.split("|")[0]
+  : b.source === "adzuna" ? b.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+  : b.token;
 
 async function saveBoard(db: DB, board: Board, about: string, jobs: NormalizedJob[]) {
   return db.tx(async (t) => {
@@ -72,14 +76,23 @@ export function fetchBoard(board: Board, fetchFn: Fetch, keep: Keep) {
     case "smartrecruiters": return fetchSmartRecruiters(board, fetchFn, keep);
     case "workday": return fetchWorkday(board, fetchFn, keep);
     case "amazon": return fetchAmazon(board, fetchFn, keep);
+    case "adzuna": return fetchAdzuna(board, fetchFn, keep);
   }
 }
 
 /** The built-in boards plus every board found by a company search. */
 export async function allBoards(db: DB): Promise<Board[]> {
   const known = new Set(BOARDS.map((b) => b.token));
-  const found = await db.all<Board>("SELECT source, token, name, website FROM discovered_boards ORDER BY found_at");
-  return [...BOARDS, ...found.filter((b) => !known.has(b.token))];
+  const found = (await db.all<Board & { h1b: string[] | null }>("SELECT source, token, name, website, h1b FROM discovered_boards ORDER BY found_at"))
+    .map((b) => ({ ...b, h1b: b.h1b ?? undefined }));
+  const boards = [...BOARDS, ...found.filter((b) => !known.has(b.token))];
+  // Big employers with no feed of their own come through Adzuna, when its free key is set.
+  if (process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY)
+    for (const e of ELSEWHERE) {
+      if (boards.some((b) => b.name.toLowerCase() === e.name.toLowerCase())) continue;
+      boards.push({ source: "adzuna", token: `adzuna:${e.adzuna ?? e.name}`, name: e.name, website: "", h1b: await h1bNames(db, e.name) });
+    }
+  return boards;
 }
 
 /** Imports one board right away (a company found by search), outside the daily run. */

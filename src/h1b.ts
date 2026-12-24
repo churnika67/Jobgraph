@@ -93,3 +93,16 @@ export function mergeSponsorship(rows: { name: string; filings: number; entry: n
 /** SQL for the "sponsors H-1B for this kind of role" filter. */
 export const SPONSORS_SQL = `(SELECT COALESCE(SUM((h.families -> jobs.category ->> 'n')::int), 0) FROM companies c JOIN h1b_employers h ON h.key = ANY(c.h1b_keys)
   WHERE c.id = jobs.company_id) >= ${SPONSOR_MIN}`;
+
+/**
+ * The company's legal names in the H-1B data. Brands often file under a longer name ("Robinhood" files as
+ * "ROBINHOOD MARKETS"), so names that start with the brand count too, the largest few by filings.
+ */
+export async function h1bNames(db: DB, name: string): Promise<string[] | undefined> {
+  const key = h1bKey(name);
+  if (key.length < 3) return undefined;
+  const rows = await db.all<{ key: string }>(
+    "SELECT key FROM h1b_employers WHERE key = ? OR key LIKE ? ORDER BY filings DESC LIMIT 5", [key, `${key} %`]);
+  return rows.length ? rows.map((r) => r.key) : undefined;
+}
+

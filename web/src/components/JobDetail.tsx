@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Application, CATEGORY_LABEL, Job, LEVEL_LABEL, Q, STATUS_LABEL, VERDICT_LABEL, ago, gql, salary } from "../api";
 import { useSession } from "../auth";
 import { CompanyLogo } from "./CompanyLogo";
+import { Answers } from "./Signals";
 
 const ICON = { PASS: "✓", WARN: "!", FAIL: "✕", UNKNOWN: "?" } as const;
 
@@ -76,36 +77,6 @@ export function JobDetail({ id, onChange, full }: Props) {
         {job.department && ![LEVEL_LABEL[job.level], job.employmentType].includes(job.department) && <span className="pill">{job.department}</span>}
       </div>
 
-      {job.status === "CLOSED" ? <p className="notice">This job is closed and no longer taking applications.</p> : (
-        <div className="actions-row">
-          {ownsJob ? (
-            <Link className="btn" to={`/employer/jobs/${job.id}`}>View applicants</Link>
-          ) : job.myApplication ? (
-            <Link className="btn ghost" to="/applications">
-              {job.myApplication.kind === "TRACKED" ? "Tracking" : "Applied"} · {STATUS_LABEL[job.myApplication.status]}
-            </Link>
-          ) : job.easyApply ? (
-            me ? (isCandidate && <button className="btn" disabled={busy} onClick={() => setApplying(true)}>Easy Apply</button>)
-              : <Link className="btn" to={`/login?next=/jobs/${job.id}`}>Sign in to Easy Apply</Link>
-          ) : (
-            <>
-              <a className="btn" href={job.applyUrl ?? "#"} target="_blank" rel="noopener noreferrer">Apply on company site ↗</a>
-              {isCandidate && <button className="btn ghost" disabled={busy} onClick={track}>I applied, track it</button>}
-            </>
-          )}
-          {isCandidate && <button className="btn ghost" disabled={busy} onClick={toggleSave} aria-pressed={job.saved}>{job.saved ? "Saved" : "Save"}</button>}
-          {!me && <Link className="btn ghost" to={`/login?next=/jobs/${job.id}`}>Save</Link>}
-        </div>
-      )}
-
-      {!job.easyApply && job.freshness && (
-        <p className={`fresh-line ${job.freshness.level.toLowerCase()}`}>
-          <b>{job.freshness.label}.</b> {job.freshness.detail}
-          {job.freshness.lastCheckedAt && <> Still on {job.company.name}'s careers site, checked {ago(job.freshness.lastCheckedAt)}.</>}
-          {job.freshness.quote && job.freshness.quote !== job.title && <blockquote>“{job.freshness.quote}”</blockquote>}
-        </p>
-      )}
-
       {job.eligibility ? (
         <section className={`elig-box v-${job.eligibility.verdict.toLowerCase()}`} aria-label="Can you get this job?">
           <h2>{VERDICT_LABEL[job.eligibility.verdict]}</h2>
@@ -136,6 +107,38 @@ export function JobDetail({ id, onChange, full }: Props) {
           </ul>
           {!me && <p className="small"><Link to="/signup">Create a free account</Link> to see whether these rule you out.</p>}
         </section>
+      )}
+
+      <Answers job={job} />
+
+      {job.status === "CLOSED" ? <p className="notice">This job is closed and no longer taking applications.</p> : (
+        <div className="actions-row">
+          {ownsJob ? (
+            <Link className="btn" to={`/employer/jobs/${job.id}`}>View applicants</Link>
+          ) : job.myApplication ? (
+            <Link className="btn ghost" to="/applications">
+              {job.myApplication.kind === "TRACKED" ? "Tracking" : "Applied"} · {STATUS_LABEL[job.myApplication.status]}
+            </Link>
+          ) : job.easyApply ? (
+            me ? (isCandidate && <button className="btn" disabled={busy} onClick={() => setApplying(true)}>Easy Apply</button>)
+              : <Link className="btn" to={`/login?next=/jobs/${job.id}`}>Sign in to Easy Apply</Link>
+          ) : (
+            <>
+              <a className="btn" href={job.applyUrl ?? "#"} target="_blank" rel="noopener noreferrer">Apply on company site ↗</a>
+              {isCandidate && <button className="btn ghost" disabled={busy} onClick={track}>I applied, track it</button>}
+            </>
+          )}
+          {isCandidate && <button className="btn ghost" disabled={busy} onClick={toggleSave} aria-pressed={job.saved}>{job.saved ? "Saved" : "Save"}</button>}
+          {!me && <Link className="btn ghost" to={`/login?next=/jobs/${job.id}`}>Save</Link>}
+        </div>
+      )}
+
+      {!job.easyApply && job.freshness && (
+        <p className={`fresh-line ${job.freshness.level.toLowerCase()}`}>
+          <b>{job.freshness.label}.</b> {job.freshness.detail}
+          {job.freshness.lastCheckedAt && <> Still {job.company.source === "adzuna" ? "listed on Adzuna" : `on ${job.company.name}'s careers site`}, checked {ago(job.freshness.lastCheckedAt)}.</>}
+          {job.freshness.quote && job.freshness.quote !== job.title && <blockquote>“{job.freshness.quote}”</blockquote>}
+        </p>
       )}
 
       {!job.easyApply && job.sponsorship?.summary && (

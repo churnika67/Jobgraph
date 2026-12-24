@@ -94,6 +94,22 @@ export function JobsPage() {
   useEffect(() => { load(null); }, [q, filter, params.get("sort"), token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { gql<{ stats: typeof stats }>(Q.stats).then((d) => setStats(d.stats)).catch(() => {}); }, []);
 
+  // j / k move through the results, like an inbox.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== "j" && e.key !== "k") return;
+      const i = jobs.findIndex((j) => j.id === selected);
+      const next = jobs[Math.max(0, Math.min(jobs.length - 1, i + (e.key === "j" ? 1 : -1)))];
+      if (next) {
+        select(next.id);
+        document.querySelector(`[data-job-id="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const select = (id: string) => {
     const next = new URLSearchParams(params);
     next.set("job", id);
@@ -105,24 +121,18 @@ export function JobsPage() {
 
   return (
     <div className="jobs-page">
+      {!q && stats && (
+        <div className="hero">
+          <h1>Jobs you can <em>actually get</em>.</h1>
+          <div className="hero-stats">
+            <div><b>{stats.openJobs.toLocaleString()}</b><span>open tech jobs</span></div>
+            <div><b>{stats.companies}</b><span>companies' own sites</span></div>
+            <div><b>4</b><span>checks on every job</span></div>
+          </div>
+        </div>
+      )}
       <div className="filters" role="toolbar" aria-label="Filters">
-        <Dropdown label={levels.length ? levels.map((l) => LEVEL_LABEL[l]).join(", ") : "Experience level"} active={!!levels.length}>
-          {LEVELS.map((l) => (
-            <label key={l} className="check"><input type="checkbox" checked={levels.includes(l)} onChange={() => toggleList("level", levels, l)} />{LEVEL_LABEL[l]}</label>
-          ))}
-        </Dropdown>
-        <Dropdown label={categories.length ? categories.map((c) => CATEGORY_LABEL[c]).join(", ") : "Job family"} active={!!categories.length}>
-          {CATEGORIES.map((c) => (
-            <label key={c} className="check"><input type="checkbox" checked={categories.includes(c)} onChange={() => toggleList("cat", categories, c)} />{CATEGORY_LABEL[c]}</label>
-          ))}
-        </Dropdown>
-        <select aria-label="Date posted" value={params.get("posted") ?? ""} onChange={(e) => set("posted", e.target.value)} className={params.get("posted") ? "active" : ""}>
-          {POSTED.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-        <select aria-label="Salary" value={params.get("pay") ?? ""} onChange={(e) => set("pay", e.target.value)} className={params.get("pay") ? "active" : ""}>
-          {PAY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
-        <button className={params.get("remote") === "1" ? "chip on" : "chip"} aria-pressed={params.get("remote") === "1"} onClick={() => set("remote", params.get("remote") === "1" ? null : "1")}>Remote</button>
+        <p className="group">Can I get it?</p>
         {me?.role === "CANDIDATE" && (
           <button className={params.get("elig") === "1" ? "chip on elig" : "chip elig"} aria-pressed={params.get("elig") === "1"}
             title="Hide jobs whose posting rules you out: sponsorship, citizenship, clearance, graduation date or experience"
@@ -134,12 +144,33 @@ export function JobsPage() {
         <button className={params.get("fresh") === "1" ? "chip on" : "chip"} aria-pressed={params.get("fresh") === "1"}
           title="Hide talent pools and jobs that have been up for more than 6 months"
           onClick={() => set("fresh", params.get("fresh") === "1" ? null : "1")}>Hide stale</button>
-        <button className={params.get("easy") === "1" ? "chip on" : "chip"} aria-pressed={params.get("easy") === "1"} onClick={() => set("easy", params.get("easy") === "1" ? null : "1")}>Easy Apply</button>
-        <input className="loc" aria-label="Location" placeholder="City or state" defaultValue={params.get("loc") ?? ""}
+        <p className="group">Role</p>
+        <Dropdown label={levels.length ? levels.map((l) => LEVEL_LABEL[l]).join(", ") : "Experience level"} active={!!levels.length}>
+          {LEVELS.map((l) => (
+            <label key={l} className="check"><input type="checkbox" checked={levels.includes(l)} onChange={() => toggleList("level", levels, l)} />{LEVEL_LABEL[l]}</label>
+          ))}
+        </Dropdown>
+        <Dropdown label={categories.length ? categories.map((c) => CATEGORY_LABEL[c]).join(", ") : "Job family"} active={!!categories.length}>
+          {CATEGORIES.map((c) => (
+            <label key={c} className="check"><input type="checkbox" checked={categories.includes(c)} onChange={() => toggleList("cat", categories, c)} />{CATEGORY_LABEL[c]}</label>
+          ))}
+        </Dropdown>
+        <p className="group">Pay and place</p>
+        <select aria-label="Salary" value={params.get("pay") ?? ""} onChange={(e) => set("pay", e.target.value)} className={params.get("pay") ? "active" : ""}>
+          {PAY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <button className={params.get("remote") === "1" ? "chip on" : "chip"} aria-pressed={params.get("remote") === "1"} onClick={() => set("remote", params.get("remote") === "1" ? null : "1")}>Remote</button>
+        <input className="loc" aria-label="Location" placeholder="City or state, then Enter" defaultValue={params.get("loc") ?? ""}
           onKeyDown={(e) => { if (e.key === "Enter") set("loc", (e.target as HTMLInputElement).value.trim() || null); }} />
+        <p className="group">More</p>
+        <select aria-label="Date posted" value={params.get("posted") ?? ""} onChange={(e) => set("posted", e.target.value)} className={params.get("posted") ? "active" : ""}>
+          {POSTED.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+        <button className={params.get("easy") === "1" ? "chip on" : "chip"} aria-pressed={params.get("easy") === "1"} onClick={() => set("easy", params.get("easy") === "1" ? null : "1")}>Easy Apply</button>
         {(levels.length || categories.length || params.get("remote") || params.get("pay") || params.get("posted") || params.get("easy") || params.get("loc") || params.get("elig") || params.get("fresh") || params.get("h1b")) ? (
-          <button className="link" onClick={() => setParams(q ? { q } : {})}>Reset</button>
+          <button className="link" onClick={() => setParams(q ? { q } : {})}>Reset filters</button>
         ) : null}
+        <p className="muted small" style={{ margin: "14px 2px 0" }}>Bars on each job: <b>fit</b>, <b>rules</b>, <b>visa</b>, <b>live</b>. Keys: <kbd>j</kbd> <kbd>k</kbd> move, <kbd>/</kbd> search.</p>
       </div>
 
       <div className="split">

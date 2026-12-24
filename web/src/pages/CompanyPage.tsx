@@ -32,7 +32,8 @@ export function CompanyPage() {
         <div>
           <h1>{company.name}</h1>
           <p className="muted">{company.openJobs} open jobs{company.website && <> · <a href={company.website} target="_blank" rel="noopener noreferrer">{company.website.replace(/^https?:\/\/(www\.)?/, "")}</a></>}</p>
-          {company.source !== "employer" && <p className="muted small">Jobs come straight from {company.name}'s careers site and refresh daily.</p>}
+          {company.source === "adzuna" ? <p className="muted small">{company.name} has no public job feed, so its jobs come from Adzuna's licensed listings and refresh daily. Apply links go to {company.name}'s own site.</p>
+            : company.source !== "employer" && <p className="muted small">Jobs come straight from {company.name}'s careers site and refresh daily.</p>}
         </div>
       </div>
       {company.about && <div className="card"><h2>About</h2><p className="pre">{company.about}</p></div>}

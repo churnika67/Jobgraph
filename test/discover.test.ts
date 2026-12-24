@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { setup } from "./helpers.js";
-import { fetchAmazon, fetchWorkday, type Fetch } from "../src/ingest/boards.js";
+import { fetchAdzuna, fetchAmazon, fetchWorkday, type Fetch } from "../src/ingest/boards.js";
 import { isTechRole } from "../src/ingest/normalize.js";
 import { allBoards } from "../src/ingest/run.js";
 import { candidatePhrases } from "../src/search/discover.js";
@@ -110,5 +110,44 @@ describe("search any company", () => {
     expect(jobs[0]).toMatchObject({ category: "DATA_AI", postedAt: "2026-12-10", applyUrl: "https://acme.wd5.myworkdayjobs.com/Careers/job/x/20" });
     expect(jobs[1].remote).toBe(true);
     expect(f.calls.filter((u) => u.includes("/job/x/")).length).toBe(3);
+  });
+
+  it("reads Adzuna for big employers with no feed: that company's jobs only, stated salaries only", async () => {
+    process.env.ADZUNA_APP_ID = "id"; process.env.ADZUNA_APP_KEY = "key";
+    try {
+      const f = fake({
+        "https://api.adzuna.com/v1/api/jobs/us/search/1": { results: [
+          { id: "g1", title: "Software Engineer, University Graduate", description: "Minimum qualifications: Bachelor&#39;s degree. Python, Java.",
+            created: "2026-12-20T08:00:00Z", redirect_url: "https://www.adzuna.com/land/ad/g1", company: { display_name: "Google" },
+            location: { display_name: "Mountain View, Santa Clara County" }, salary_min: 141000, salary_max: 202000, salary_is_predicted: "0" },
+          { id: "g2", title: "Data Engineer", description: "SQL", created: "2026-12-19T08:00:00Z", redirect_url: "u",
+            company: { display_name: "Google LLC" }, salary_min: 90000, salary_max: 120000, salary_is_predicted: "1" },
+          { id: "x1", title: "Software Engineer", description: "x", created: "2026-12-19T08:00:00Z", redirect_url: "u", company: { display_name: "Googly Staffing Partners" } },
+          { id: "x2", title: "Software Engineer", description: "x", created: "2026-12-19T08:00:00Z", redirect_url: "u", company: { display_name: "Acme" } },
+        ] },
+      });
+      const { jobs } = await fetchAdzuna({ source: "adzuna", token: "adzuna:Google", name: "Google", website: "" }, f, isTechRole, 3, 0);
+      expect(jobs.map((j) => j.externalId)).toEqual(["g1", "g2"]);
+      expect(jobs[0]).toMatchObject({ level: "ENTRY", salaryMin: 141000, salaryMax: 202000, postedAt: "2026-12-20", applyUrl: "https://www.adzuna.com/land/ad/g1" });
+      expect(jobs[0].descriptionText).toContain("Bachelor's degree");
+      expect(jobs[0].descriptionText).toContain("Adzuna shows the first part");
+      expect(jobs[1]).toMatchObject({ salaryMin: null, salaryMax: null }); // Adzuna's own estimate is not shown
+      expect(f.calls).toHaveLength(1);
+      expect(f.calls[0]).toContain("company=Google");
+    } finally {
+      delete process.env.ADZUNA_APP_ID; delete process.env.ADZUNA_APP_KEY;
+    }
+  });
+
+  it("adds the big employers to the daily import only when the Adzuna key is set", async () => {
+    const { db } = await setup();
+    expect((await allBoards(db)).some((b) => b.source === "adzuna")).toBe(false);
+    process.env.ADZUNA_APP_ID = "id"; process.env.ADZUNA_APP_KEY = "key";
+    try {
+      const google = (await allBoards(db)).find((b) => b.source === "adzuna" && b.name === "Google");
+      expect(google?.token).toBe("adzuna:Google");
+    } finally {
+      delete process.env.ADZUNA_APP_ID; delete process.env.ADZUNA_APP_KEY;
+    }
   });
 });

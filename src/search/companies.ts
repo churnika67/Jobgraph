@@ -4,7 +4,7 @@ import type { DB } from "../db.js";
  * Big employers that publish no public job feed, so their jobs can't be imported. A search that names
  * one links straight to that company's own careers search instead of returning nothing.
  */
-export const ELSEWHERE: { name: string; aliases: string[]; url: (q: string) => string }[] = [
+export const ELSEWHERE: { name: string; aliases: string[]; url: (q: string) => string; adzuna?: string }[] = [
   { name: "Google", aliases: ["google", "alphabet"], url: (q) => `https://www.google.com/about/careers/applications/jobs/results?q=${q}` },
   { name: "Microsoft", aliases: ["microsoft"], url: (q) => `https://jobs.careers.microsoft.com/global/en/search?q=${q}` },
   { name: "Apple", aliases: ["apple"], url: (q) => `https://jobs.apple.com/en-us/search?search=${q}` },

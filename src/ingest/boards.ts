@@ -296,3 +296,61 @@ export async function fetchWorkday(board: Board, fetchFn: Fetch, keep: Keep = ()
   }
   return { about: "", jobs };
 }
+
+type AdzunaJob = {
+  id: string; title: string; description: string; created: string; redirect_url: string;
+  company?: { display_name?: string }; location?: { display_name?: string };
+  salary_min?: number; salary_max?: number; salary_is_predicted?: string | number; contract_time?: string; category?: { label?: string };
+};
+
+/**
+ * Adzuna's job search API, for big employers that publish no job feed of their own (Google, Microsoft,
+ * Apple, Meta...). Adzuna licenses listings from across the web and shows the first part of each posting,
+ * so these jobs say so. Needs a free key: ADZUNA_APP_ID and ADZUNA_APP_KEY. The board token is
+ * "adzuna:<company name>"; only postings whose company is that company are kept.
+ */
+export async function fetchAdzuna(board: Board, fetchFn: Fetch, keep: Keep = () => true, pages = 3, pauseMs = 2500): Promise<{ about: string; jobs: NormalizedJob[] }> {
+  const id = process.env.ADZUNA_APP_ID, key = process.env.ADZUNA_APP_KEY;
+  if (!id || !key) throw new Error("ADZUNA_APP_ID and ADZUNA_APP_KEY are not set");
+  const company = board.token.replace(/^adzuna:/, "");
+  // "Google" and "Google LLC" are Google; "Googly Staffing" and, for Meta, "Metal Works" are not.
+  const words = (s: string) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  const want = words(company);
+  const ours = (j: AdzunaJob) => words(j.company?.display_name ?? "").startsWith(want);
+  const list: AdzunaJob[] = [];
+  for (let page = 1; page <= pages; page++) {
+    // The free plan allows 25 requests a minute.
+    await new Promise((r) => setTimeout(r, pauseMs));
+    const q = new URLSearchParams({ app_id: id, app_key: key, results_per_page: "50", company, category: "it-jobs", "content-type": "application/json" });
+    const data = await getJson(fetchFn, `https://api.adzuna.com/v1/api/jobs/us/search/${page}?${q}`);
+    const results = (data.results ?? []) as AdzunaJob[];
+    list.push(...results.filter(ours));
+    if (results.length < 50) break;
+  }
+  const seen = new Set<string>();
+  const jobs = list.filter((j) => !seen.has(j.id) && seen.add(j.id) && keep(j.title, j.category?.label ?? "")).map((j): NormalizedJob => {
+    const text = he.decode(j.description ?? "").replace(/\s+/g, " ").trim();
+    const html = cleanHtml(`<p>${he.escape(text)}</p><p><em>Adzuna shows the first part of this posting. Read the rest on ${he.escape(board.name)}'s site.</em></p>`);
+    const location = j.location?.display_name?.trim() || "United States";
+    // Adzuna estimates salaries it wasn't given; only stated ones are shown.
+    const stated = String(j.salary_is_predicted ?? "0") === "0" && (j.salary_min ?? 0) >= 20_000;
+    return {
+      externalId: j.id,
+      title: he.decode(j.title).trim(),
+      location,
+      remote: isRemote(location, j.title, text),
+      department: j.category?.label ?? "",
+      employmentType: /\bintern/i.test(j.title) ? "Internship" : j.contract_time === "part_time" ? "Part-time" : "Full-time",
+      level: levelFromTitle(j.title),
+      category: categoryOf(j.title),
+      salaryMin: stated ? Math.round(j.salary_min!) : null,
+      salaryMax: stated && j.salary_max ? Math.round(j.salary_max) : null,
+      postedAt: isoDay(Date.parse(j.created) || Date.now()),
+      applyUrl: j.redirect_url,
+      descriptionHtml: html,
+      descriptionText: htmlToText(html),
+      skills: extractSkills(j.title, text),
+    };
+  });
+  return { about: "", jobs };
+}
