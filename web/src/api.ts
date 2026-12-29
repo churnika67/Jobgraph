@@ -179,6 +179,9 @@ export const Q = {
   deleteResume: `mutation { deleteResume { ${ME} } }`,
   notifications: `{ notifications(first: 20) { id kind message createdAt read job { id } } }`,
   markRead: `mutation { markNotificationsRead }`,
+  saveSearch: `mutation($q:String!,$e:Boolean){ saveSearch(query:$q, eligibleOnly:$e){ id query eligibleOnly matches newThisWeek } }`,
+  deleteSearch: `mutation($id:ID!){ deleteSavedSearch(id:$id) }`,
+  savedSearches: `{ me { savedSearches { id query eligibleOnly matches newThisWeek createdAt } } }`,
   liveNotifications: `subscription { notificationAdded { id kind message createdAt read job { id } } }`,
   liveApps: `subscription { applicationUpdated { ${APP} } }`,
   myJobs: `{ myJobs { id title location remote level status postedAt applicationCount salaryMin salaryMax } }`,
@@ -187,6 +190,8 @@ export const Q = {
   applicants: `query($id:ID!){ job(id:$id){ id title location status applicationCount } applicants(jobId:$id){ id status notes appliedAt
     candidate { id name email headline location skills hasResume resumeText } } }`,
 };
+
+export interface SavedSearch { id: string; query: string; eligibleOnly: boolean; matches: number; newThisWeek: number; createdAt?: string }
 
 /** Moves an application may make. The API enforces the same rules. */
 export const NEXT: Record<Status, Status[]> = { APPLIED: ["INTERVIEW", "REJECTED"], INTERVIEW: ["OFFER", "REJECTED"], OFFER: [], REJECTED: [] };

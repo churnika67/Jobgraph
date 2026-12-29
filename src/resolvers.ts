@@ -22,6 +22,10 @@ import type { Matcher } from "./match/matcher.js";
 
 type Sort = "NEWEST" | "RELEVANCE" | "BEST_MATCH";
 
+export type SavedSearchRow = {
+  id: number; user_id: number; query: string; eligible_only: boolean; created_at: string | Date; last_checked_at: string | Date;
+};
+
 export type Context = {
   db: DB;
   userId: number | null;
@@ -48,7 +52,7 @@ type JobRow = {
   status: string; posted_by: number | null; rank?: number; requirements: Requirements | null; category: string;
   last_seen_at: string | Date | null; reopened: number;
 };
-type UserRow = {
+export type UserRow = {
   id: number; name: string; email: string; password_hash: string; skills: string; role: "CANDIDATE" | "EMPLOYER";
   company_id: number | null; headline: string; location: string; resume_text: string | null; resume_filename: string | null;
   resume_updated_at: string | Date | null;
@@ -149,7 +153,7 @@ const titleQuery = (s: string) => {
   return words.length ? words.map((w) => TITLE_SYNONYMS[w] ?? `${w}:A`).join(" & ") : null;
 };
 
-type Where = { where: string[]; params: unknown[] };
+export type Where = { where: string[]; params: unknown[] };
 
 function buildWhere(f: NonNullable<z.infer<typeof filterSchema>>, base: Where): Where {
   const { where, params } = { where: [...base.where], params: [...base.params] };
@@ -240,6 +244,26 @@ async function listJobs(ctx: Context, rawFilter: unknown, sort: Sort | null | un
   }
   return pageJobs(ctx.db, w, sort ?? (keywords ? "RELEVANCE" : "NEWEST"), keywords, first, after, rank);
 }
+
+/**
+ * The SQL filter for a saved plain-English search, read with the free rules parser so it gives the same
+ * answer every time the alerts run. With eligibleOnly, jobs whose rules rule the person out are left out.
+ */
+export async function searchWhere(db: DB, query: string, user: UserRow | null, eligibleOnly: boolean): Promise<Where> {
+  const named = await findCompany(db, query);
+  const text = named ? named.rest : query;
+  const parsed: JobFilter = text ? parseWithRules(text) : {};
+  if (named?.slug) parsed.company = named.slug;
+  const w = buildWhere(parsed as NonNullable<z.infer<typeof filterSchema>>, { where: ["jobs.status = 'OPEN'"], params: [] });
+  if (eligibleOnly && user) {
+    const e = eligibleSql(profileOf(user));
+    w.where.push(`(${e.sql})`);
+    w.params.push(...e.params);
+  }
+  return w;
+}
+
+export const MAX_SAVED_SEARCHES = 10;
 
 // ---- Applications and notifications ----------------------------------------------------------------
 
@@ -655,6 +679,22 @@ export const resolvers = {
       if (!job) throw err("Job not found among your company's jobs.", "NOT_FOUND");
       return job;
     },
+    saveSearch: async (_: unknown, { query, eligibleOnly }: { query: string; eligibleOnly?: boolean | null }, ctx: Context) => {
+      const userId = requireUser(ctx);
+      limit(ctx, userId);
+      const q = query.trim().replace(/\s+/g, " ");
+      if (q.length < 2 || q.length > 200) throw err("A saved search must be 2 to 200 characters.", "BAD_USER_INPUT");
+      const eligible = eligibleOnly ?? false;
+      const existing = await ctx.db.get<SavedSearchRow>(
+        "SELECT * FROM saved_searches WHERE user_id = ? AND lower(query) = lower(?) AND eligible_only = ?", [userId, q, eligible]);
+      if (existing) return existing;
+      const { n } = (await ctx.db.get<{ n: number }>("SELECT COUNT(*)::int AS n FROM saved_searches WHERE user_id = ?", [userId]))!;
+      if (n >= MAX_SAVED_SEARCHES) throw err(`You can save up to ${MAX_SAVED_SEARCHES} searches. Delete one first.`, "BAD_USER_INPUT");
+      return ctx.db.get<SavedSearchRow>(
+        "INSERT INTO saved_searches (user_id, query, eligible_only) VALUES (?, ?, ?) RETURNING *", [userId, q, eligible]);
+    },
+    deleteSavedSearch: async (_: unknown, { id }: { id: string }, ctx: Context) =>
+      (await ctx.db.run("DELETE FROM saved_searches WHERE id = ? AND user_id = ?", [toId(id), requireUser(ctx)])) > 0,
     markNotificationsRead: (_: unknown, __: unknown, ctx: Context) =>
       ctx.db.run("UPDATE notifications SET read_at = now() WHERE user_id = ? AND read_at IS NULL", [requireUser(ctx)]),
   },
@@ -668,6 +708,21 @@ export const resolvers = {
     notificationAdded: {
       subscribe: (_: unknown, __: unknown, ctx: Context) => ctx.pubsub.subscribe("notificationAdded", requireUser(ctx)),
       resolve: (payload: NotificationRow) => payload,
+    },
+  },
+
+  SavedSearch: {
+    eligibleOnly: (r: SavedSearchRow) => r.eligible_only,
+    createdAt: (r: SavedSearchRow) => iso(r.created_at),
+    lastCheckedAt: (r: SavedSearchRow) => iso(r.last_checked_at),
+    matches: async (r: SavedSearchRow, _: unknown, ctx: Context) => {
+      const w = await searchWhere(ctx.db, r.query, r.eligible_only ? await viewer(ctx) : null, r.eligible_only);
+      return (await ctx.db.get<{ n: number }>(`SELECT COUNT(*)::int AS n FROM jobs WHERE ${w.where.join(" AND ")}`, w.params))!.n;
+    },
+    newThisWeek: async (r: SavedSearchRow, _: unknown, ctx: Context) => {
+      const w = await searchWhere(ctx.db, r.query, r.eligible_only ? await viewer(ctx) : null, r.eligible_only);
+      return (await ctx.db.get<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM jobs WHERE ${[...w.where, "jobs.first_seen_at >= now() - interval '7 days'"].join(" AND ")}`, w.params))!.n;
     },
   },
 
@@ -687,6 +742,10 @@ export const resolvers = {
       return status
         ? ctx.db.all("SELECT * FROM applications WHERE user_id = ? AND status = ? ORDER BY updated_at DESC, id DESC", [u.id, status])
         : ctx.db.all("SELECT * FROM applications WHERE user_id = ? ORDER BY updated_at DESC, id DESC", [u.id]);
+    },
+    savedSearches: (u: UserRow, _: unknown, ctx: Context) => {
+      if (ctx.userId !== u.id) throw err("You can only see your own saved searches.", "FORBIDDEN");
+      return ctx.db.all("SELECT * FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC, id DESC", [u.id]);
     },
     savedJobs: (u: UserRow, _: unknown, ctx: Context) => {
       if (ctx.userId !== u.id) throw err("You can only see your own saved jobs.", "FORBIDDEN");

@@ -47,6 +47,7 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 - **Easy Apply** to jobs posted on JobGraph with the profile and resume. For jobs imported from company sites, apply there and track the application here.
 - Save jobs, and follow applications on a board (Applied, Interview, Offer, Rejected).
 - Get a live notification when an employer moves an application.
+- **Job alerts:** press **Alert me** on any search (optionally with "Jobs I can get" on). After each daily import, jobs that are new since the last check and match the search arrive as one notification, such as `3 new jobs for "new grad data engineer", including Data Engineer at Stripe`. The Saved page lists each alert with how many jobs match now and how many are new this week. Up to 10 alerts per person.
 
 **For employers**
 - Post jobs (plain text, `-` lines become bullets) and close them.
@@ -100,6 +101,9 @@ The labels only count exact title matches ("Data Infrastructure" engineer is not
 ### Search
 `searchJobs(query: "...")` turns the sentence into a typed filter with a free rules parser (titles, levels like "new grad" or "intern", cities and states, remote, salary, skills), and the words left over become full-text keywords. Ranking uses `ts_rank_cd` over a weighted document (title and company first, then team, then description). Most recent sort uses keyset cursors, so pages never skip or repeat rows.
 
+### Job alerts
+A saved search stores the sentence, not a frozen filter, so it reruns through the same parser and eligibility rules as a live search (`src/alerts.ts`). Each alert remembers when it was last checked. After an import it asks only for open jobs first seen since then, sends one grouped notification, and moves the checkpoint to the time the check started, so a job is never announced twice and none is missed between runs. Notifications go out live over the same subscription the bell already uses.
+
 ### Accounts and permissions
 - Two roles. Employers belong to a company and can't claim the name of an imported company.
 - Only the company's employers can see a job's applicants or move Easy Apply applications. Candidates move only their own tracked applications. Status moves are conditional updates, so two racing moves can't both win, and `UNIQUE (user_id, job_id)` stops double applies.
@@ -131,8 +135,9 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 - **Visa sponsorship (3 tests):** employer-name normalization, merging legal entities, and API tests for the per-job record, the company breakdown and the sponsors filter.
 - **Freshness (4 tests):** age grading, reposts (same id reopened, or a new id for a closed role), talent-pool wording and the stale filter.
 - **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
+- **Job alerts (3 tests):** saving and de-duplicating, one grouped alert after an import with no repeat on the next run, the "Jobs I can get" variant matching fewer jobs, sign-in, length and count limits, and that nobody can see or delete another person's alerts.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (15 tests):** search, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box, the sponsors filter, the resume fit and the best-match sort.
+- **Web (16 tests):** search, job alerts and the Saved page, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box, the sponsors filter, the resume fit and the best-match sort.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals

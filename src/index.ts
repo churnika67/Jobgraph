@@ -6,6 +6,8 @@ import { isTechRole } from "./ingest/normalize.js";
 import { fillRequirements } from "./eligibility/fill.js";
 import { linkCompanies, loadH1b } from "./h1b.js";
 import { Matcher } from "./match/matcher.js";
+import { checkSavedSearches } from "./alerts.js";
+import { makePubSub } from "./pubsub.js";
 
 if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
   console.error("JWT_SECRET must be set in production.");
@@ -30,6 +32,7 @@ await linkCompanies(db);
 
 // Real jobs: import from the company boards when the last import is more than 20 hours old.
 // Checked at start-up and every hour while the server is awake. IMPORT=0 turns it off.
+const pubsub = makePubSub();
 let importing = false;
 async function refreshJobs() {
   if (importing || process.env.IMPORT === "0") return;
@@ -39,6 +42,8 @@ async function refreshJobs() {
       const r = await importJobs(db, { keep: isTechRole });
       console.log(`Imported jobs: ${r.boards} boards, ${r.seen} seen, ${r.inserted} new, ${r.updated} changed, ${r.closed} closed, ${r.pruned} removed.`);
       if (r.errors.length) console.log(`Import errors: ${r.errors.join("; ")}`);
+      const a = await checkSavedSearches(db, (userId, n) => pubsub.publish("notificationAdded", userId, n));
+      if (a.notified) console.log(`Saved-search alerts: ${a.notified} of ${a.searches} searches had new jobs.`);
     }
   } catch (e) {
     console.error("Job import failed:", e);
@@ -68,7 +73,7 @@ setTimeout(() => refreshJobs().then(embedJobs), 5_000);
 setInterval(() => refreshJobs().then(embedJobs), 60 * 60 * 1000).unref();
 
 const port = Number(process.env.PORT ?? 4000);
-const server = createServer(buildServer(db, { matcher })).listen(port, () => {
+const server = createServer(buildServer(db, { matcher, pubsub })).listen(port, () => {
   console.log(`JobGraph API on http://localhost:${port}/graphql (${process.env.DATABASE_URL ? "PostgreSQL" : "PGlite"})`);
 });
 

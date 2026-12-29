@@ -153,7 +153,7 @@ function Bell({ token, unread, onRead }: { token: string; unread: number; onRead
       {open && (
         <div className="dropdown" role="dialog" aria-label="Notifications">
           <h3>Notifications</h3>
-          {!items ? <p className="muted pad">Loading…</p> : items.length === 0 ? <p className="muted pad">Nothing yet. Updates on your applications show up here.</p> : (
+          {!items ? <p className="muted pad">Loading…</p> : items.length === 0 ? <p className="muted pad">Nothing yet. Updates on your applications and new jobs from your alerts show up here.</p> : (
             <ul>
               {items.map((n) => (
                 <li key={n.id} className={n.read ? "" : "unread"} onClick={() => { if (n.job) { setOpen(false); nav(`/jobs/${n.job.id}`); } }}>

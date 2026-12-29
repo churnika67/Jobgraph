@@ -33,6 +33,8 @@ export const typeDefs = /* GraphQL */ `
     resume: Resume
     applications(status: ApplicationStatus): [Application!]!
     savedJobs: [Job!]!
+    "Searches you asked to be alerted about. Only visible to you."
+    savedSearches: [SavedSearch!]!
     unreadNotifications: Int!
     "Facts the eligibility check uses. Only visible to the user themselves."
     workAuthorization: WorkAuthorization
@@ -193,6 +195,20 @@ export const typeDefs = /* GraphQL */ `
     candidate: Candidate!
   }
 
+  "A plain-English search saved for alerts. New matching jobs arrive as notifications after each daily import."
+  type SavedSearch {
+    id: ID!
+    query: String!
+    "Only alert about jobs whose posting rules don't rule you out."
+    eligibleOnly: Boolean!
+    createdAt: String!
+    lastCheckedAt: String!
+    "Open jobs that match it now."
+    matches: Int!
+    "Matching jobs JobGraph first saw in the last 7 days."
+    newThisWeek: Int!
+  }
+
   type Notification {
     id: ID!
     kind: String!
@@ -337,6 +353,9 @@ export const typeDefs = /* GraphQL */ `
     withdrawApplication(id: ID!): Boolean!
     postJob(input: JobInput!): Job!
     closeJob(id: ID!): Job!
+    "Save a search and get a notification when new jobs match it (up to 10 searches)."
+    saveSearch(query: String!, eligibleOnly: Boolean = false): SavedSearch!
+    deleteSavedSearch(id: ID!): Boolean!
     markNotificationsRead: Int!
   }
 

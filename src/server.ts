@@ -5,7 +5,7 @@ import { typeDefs } from "./schema.js";
 import { resolvers } from "./resolvers.js";
 import { createLoaders, createNaiveLoaders } from "./loaders.js";
 import { userIdFromHeader } from "./auth.js";
-import { makePubSub } from "./pubsub.js";
+import { makePubSub, type PubSub } from "./pubsub.js";
 import { RateLimiter, queryCost, costError } from "./limits.js";
 import type { Fetch } from "./ingest/boards.js";
 import type { JobFilter } from "./search/vocab.js";
@@ -25,6 +25,8 @@ export type ServerOptions = {
   matcher?: Matcher | ((db: DB) => Matcher);
   /** How company lookups reach the job feeds (tests pass a fake). */
   fetchFn?: Fetch;
+  /** Shared with background jobs (saved-search alerts) so their notifications arrive live. */
+  pubsub?: PubSub;
 };
 
 const ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()) : null;
@@ -36,7 +38,7 @@ function corsOrigin(request: Request) {
 
 export function buildServer(db: DB, opts: ServerOptions = {}) {
   const batching = opts.batching ?? true;
-  const pubsub = makePubSub();
+  const pubsub = opts.pubsub ?? makePubSub();
   const rateLimiter = opts.rateLimiter ?? new RateLimiter();
   const maxCost = opts.maxCost ?? MAX_COST;
   const matcher = typeof opts.matcher === "function" ? opts.matcher(db) : opts.matcher ?? new Matcher(db);

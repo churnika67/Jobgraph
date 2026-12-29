@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CATEGORY_LABEL, Category, JobSummary, LEVEL_LABEL, Level, Q, ago, gql } from "../api";
+import { CATEGORY_LABEL, Category, JobSummary, LEVEL_LABEL, Level, Q, SavedSearch, ago, gql } from "../api";
 import { useSession } from "../auth";
 import { JobCard } from "../components/JobCard";
 import { JobDetail } from "../components/JobDetail";
@@ -28,6 +28,8 @@ export function JobsPage() {
   const [loading, setLoading] = useState(false);
   // A company JobGraph hasn't imported yet: looked up on the public job feeds, once per search.
   const [lookup, setLookup] = useState<{ q: string; name: string; state: "checking" | "found" | "none"; jobs?: number; company?: string } | null>(null);
+  // "Alert me": saves this search so new matching jobs arrive as notifications after each daily import.
+  const [alert, setAlert] = useState<{ q: string; elig: boolean; state: "saving" | "on" | "error"; message?: string } | null>(null);
   const [stats, setStats] = useState<{ openJobs: number; companies: number; lastImportAt: string | null } | null>(null);
 
   const q = params.get("q") ?? "";
@@ -56,6 +58,20 @@ export function JobsPage() {
     setParams(next);
   };
   const toggleList = (key: string, list: string[], v: string) => set(key, (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]).join(",") || null);
+
+  async function saveAlert() {
+    if (!token) return;
+    const elig = filter.eligibleOnly === true;
+    setAlert({ q, elig, state: "saving" });
+    try {
+      const d = await gql<{ saveSearch: SavedSearch }>(Q.saveSearch, { q, e: elig }, token);
+      setAlert({ q, elig, state: "on", message: `Alert on. You'll get a notification when new jobs match${elig ? " that you can get" : ""}.` });
+      void d;
+    } catch (e) {
+      setAlert({ q, elig, state: "error", message: e instanceof Error ? e.message : "Couldn't save the alert" });
+    }
+  }
+  const alertHere = alert && alert.q === q && alert.elig === (filter.eligibleOnly === true) ? alert : null;
 
   async function load(after: string | null) {
     setLoading(true);
@@ -187,6 +203,13 @@ export function JobsPage() {
                 )}
               </>
             ) : <strong>Searching…</strong>}
+            {q && me?.role === "CANDIDATE" && (
+              <button type="button" className={`small-btn ${alertHere?.state === "on" ? "" : "ghost"}`} data-testid="alert-me"
+                onClick={saveAlert} disabled={alertHere?.state === "saving" || alertHere?.state === "on"}
+                title="Get a notification when new jobs match this search">
+                {alertHere?.state === "on" ? "Alert on" : alertHere?.state === "saving" ? "Saving…" : "Alert me"}
+              </button>
+            )}
             {(q || canRank) && (
               <select aria-label="Sort" value={params.get("sort") ?? ""} onChange={(e) => set("sort", e.target.value)}>
                 <option value="">{q ? "Most relevant" : "Most recent"}</option>
@@ -210,6 +233,11 @@ export function JobsPage() {
                 <a href={`https://www.google.com/search?q=${encodeURIComponent(`${lookup.name} careers jobs`)}`} target="_blank" rel="noopener noreferrer">Find {lookup.name}'s careers page ↗</a>
                 <span className="muted small"> Below: the closest matches JobGraph has.</span></span>}
             </div>
+          )}
+          {alertHere?.message && (
+            <p className={`small pad ${alertHere.state === "error" ? "error" : "muted"}`} role="status" data-testid="alert-status">
+              {alertHere.message} {alertHere.state === "on" && <a href="/saved">Manage alerts</a>}
+            </p>
           )}
           {error && <p className="error pad" role="alert">{error}</p>}
           {result && jobs.length === 0 && !loading && (

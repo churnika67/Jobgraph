@@ -28,7 +28,9 @@ function mockApi(me: unknown, extra: Record<string, unknown> = {}) {
     const { query, variables } = JSON.parse(init.body as string);
     calls.push({ query, variables });
     if (query.startsWith("subscription")) return new Response(new ReadableStream({ start() {} }));
+    // Extra answers are checked first (so a test can answer a "me {" query more specifically) and win on equal keys.
     const answers: Record<string, unknown> = {
+      ...extra,
       "login(": { login: { token: "t" } },
       "searchJobs": { searchJobs: { parser: "rules", filter: { keywords: null, titleContains: "Data Engineer", location: null, remote: null, minSalary: null, skill: null, levels: null },
         jobs: { totalCount: 2, pageInfo: { endCursor: null, hasNextPage: false }, edges: [{ node: summary }, { node: { ...external } }] } } },
@@ -96,6 +98,27 @@ describe("job seeker", () => {
     const link = await screen.findByRole("link", { name: /Apply on company site/ });
     expect(link).toHaveAttribute("href", "https://boards.example.com/8");
     expect(screen.queryByRole("button", { name: "Easy Apply" })).not.toBeInTheDocument();
+  });
+
+  it("saves a search as an alert and lists it on the Saved page", async () => {
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate, {
+      "saveSearch(": { saveSearch: { id: "s1", query: "data engineer", eligibleOnly: false, matches: 2, newThisWeek: 1 } },
+      "savedSearches": { me: { savedSearches: [{ id: "s1", query: "data engineer", eligibleOnly: true, matches: 42, newThisWeek: 3, createdAt: "2026-12-29" }] } },
+      "savedJobs": { me: { savedJobs: [] } },
+      "deleteSavedSearch": { deleteSavedSearch: true },
+    });
+    renderAt("/?q=data%20engineer");
+    await userEvent.click(await screen.findByTestId("alert-me"));
+    expect(await screen.findByTestId("alert-status")).toHaveTextContent(/Alert on/);
+    expect(calls.find((c) => c.query.includes("saveSearch("))!.variables).toMatchObject({ q: "data engineer", e: false });
+    cleanup();
+    renderAt("/saved");
+    const list = await screen.findByTestId("alerts");
+    expect(within(list).getByText("data engineer")).toBeInTheDocument();
+    expect(within(list).getByText(/42 open now · 3 new this week/)).toBeInTheDocument();
+    await userEvent.click(within(list).getByRole("button", { name: /Delete alert/ }));
+    await waitFor(() => expect(calls.some((c) => c.query.includes("deleteSavedSearch"))).toBe(true));
   });
 
   it("shows applications on a board and moves them", async () => {
