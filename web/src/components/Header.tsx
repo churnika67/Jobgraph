@@ -36,13 +36,13 @@ export function Header() {
     <header className="top">
       <div className="top-inner">
         <Link to="/" className="brand" aria-label="JobGraph home"><Mark />JobGraph</Link>
-        <form onSubmit={submit} className="top-search" role="search">
+        {me && <form onSubmit={submit} className="top-search" role="search">
           <svg className="glass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input ref={input} aria-label="Search jobs" placeholder="Try “new grad data engineer, sponsors visas” or any company" value={q} onChange={(e) => setQ(e.target.value)} />
           <kbd>/</kbd>
-        </form>
+        </form>}
         <nav className="top-nav">
-          <NavLink to="/" end>Jobs</NavLink>
+          {me && <NavLink to="/" end>Jobs</NavLink>}
           {me?.role === "CANDIDATE" && <NavLink to="/applications">My jobs</NavLink>}
           {me?.role === "CANDIDATE" && <NavLink to="/saved">Saved</NavLink>}
           {me?.role === "EMPLOYER" && <NavLink to="/employer">Hiring</NavLink>}
@@ -53,7 +53,7 @@ export function Header() {
                 <span className="avatar">{me.name.charAt(0).toUpperCase()}</span>
                 <span className={live ? "dot on" : "dot"} />
               </NavLink>
-              <button className="link" onClick={() => { signOut(); nav("/"); }}>Sign out</button>
+              <button className="link" onClick={() => { signOut(); nav("/login"); }}>Sign out</button>
             </div>
           ) : (
             <>

@@ -60,7 +60,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("job search", () => {
   it("shows results, how the query was understood, and the selected job", async () => {
-    const calls = mockApi(null);
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate);
     renderAt("/?q=data%20engineer");
     expect(await screen.findByText(/2 results/)).toBeInTheDocument();
     expect(screen.getByTestId("understood")).toHaveTextContent("titleContains: Data Engineer");
@@ -69,7 +70,8 @@ describe("job search", () => {
   });
 
   it("sends filter chips as explicit filters", async () => {
-    const calls = mockApi(null);
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate);
     renderAt("/?q=engineer");
     await screen.findByText(/2 results/);
     await userEvent.click(screen.getByRole("button", { name: "Remote" }));
@@ -150,10 +152,13 @@ describe("job seeker", () => {
     expect(await within(applied).findByText("Data Engineer")).toBeInTheDocument();
   });
 
-  it("asks signed-out people to sign in before applying", async () => {
-    mockApi(null);
+  it("sends signed-out visitors to sign in, with no job pages or search until they do", async () => {
+    mockApi(null, { "authConfig": { authConfig: { googleClientId: null } } });
     renderAt("/jobs/7");
-    expect(await screen.findByRole("link", { name: /Sign in to Easy Apply/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(screen.queryByRole("search")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Jobs" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Build pipelines.")).not.toBeInTheDocument();
   });
 });
 
@@ -200,14 +205,16 @@ describe("is this job real?", () => {
   it("warns about stale postings and says when the job was last seen on the company site", async () => {
     const stale = { ...external, freshness: { level: "STALE", label: "Open 9 months", detail: "Up for 9 months. Long-open postings are often filled.",
       daysOpen: 270, lastCheckedAt: new Date().toISOString(), reposts: 1, quote: null } };
-    mockApi(null, { "job(id": { job: stale } });
+    localStorage.setItem("jobgraph.token", "t");
+    mockApi(candidate, { "job(id": { job: stale } });
     renderAt("/jobs/8");
     expect(await screen.findByText(/Up for 9 months/)).toBeInTheDocument();
     expect(screen.getByText(/Still on Globex's careers site, checked just now/)).toBeInTheDocument();
   });
 
   it("can hide stale jobs", async () => {
-    const calls = mockApi(null);
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate);
     renderAt("/?q=engineer");
     await screen.findByText(/2 results/);
     await userEvent.click(screen.getByRole("button", { name: "Hide stale" }));
@@ -237,7 +244,8 @@ describe("visa sponsorship", () => {
     const sponsored = { ...external, sponsorship: { fiscalYear: 2026, filings: 120, entryLevel: 20, employerNames: ["Globex Corporation"],
       summary: "Filed 85 H-1B applications for engineering roles in FY2026 (Oct 2025 to Sep 2026), 12 at the entry wage level.",
       similar: { category: "ENGINEERING", filings: 85, entryLevel: 12, medianWage: 165000 } } };
-    const calls = mockApi(null, { "job(id": { job: sponsored } });
+    localStorage.setItem("jobgraph.token", "t");
+    const calls = mockApi(candidate, { "job(id": { job: sponsored } });
     renderAt("/jobs/8");
     const box = await screen.findByRole("region", { name: "Visa sponsorship history" });
     expect(within(box).getByText(/Filed 85 H-1B applications for engineering roles/)).toBeInTheDocument();
