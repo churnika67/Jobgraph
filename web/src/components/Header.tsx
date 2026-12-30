@@ -5,7 +5,7 @@ import { Notification, Q, ago, gql } from "../api";
 import { useSession } from "../auth";
 
 export function Header() {
-  const { me, token, signOut, setMe, live } = useSession();
+  const { me, token, signOut, setMe, live, loading } = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
@@ -55,7 +55,7 @@ export function Header() {
               </NavLink>
               <button className="link" onClick={() => { signOut(); nav("/login"); }}>Sign out</button>
             </div>
-          ) : (
+          ) : loading ? null : (
             <>
               <NavLink to="/login">Sign in</NavLink>
               <Link to="/signup" className="btn">Join now</Link>

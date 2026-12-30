@@ -16,7 +16,7 @@ import { ApplicantsPage, EmployerDashboard, PostJobPage } from "./pages/Employer
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useSession();
   const loc = useLocation();
-  if (loading) return null;
+  if (loading) return <div className="boot" role="status">Loading your jobs…</div>;
   if (!me) {
     const next = loc.pathname + loc.search;
     return <Navigate to={next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`} replace />;
