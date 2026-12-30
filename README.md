@@ -8,7 +8,7 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 
 **Live:** [jobgraph-eight.vercel.app](https://jobgraph-eight.vercel.app). Try it with the demo accounts on the sign-in page (job seeker `candidate@example.com`, employer `employer@example.com`, password `demo-password`), or create your own. The free API server sleeps when idle, so the first request can take about a minute.
 
-![Not eligible, with the sentence from the posting](docs/eligibility.png)
+![Search results with the eligibility verdict and the sentence it came from](docs/eligibility.png)
 
 ## What it does
 
@@ -54,6 +54,10 @@ It is also a full job portal, with real jobs and two kinds of accounts. Job seek
 - See each job's applicants grouped by stage, with their note, skills, resume text and the original resume file.
 - Move applicants to Interview, Offer or Rejected. The candidate is notified at once.
 - Get a live notification when someone applies.
+
+![Job alerts on the Saved page](docs/alerts.png)
+
+![Sign-in page](docs/sign-in.png)
 
 ![Employer reviewing an applicant](docs/applicants.png)
 
