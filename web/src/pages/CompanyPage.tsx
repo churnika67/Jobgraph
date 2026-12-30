@@ -28,7 +28,7 @@ export function CompanyPage() {
   return (
     <div className="narrow">
       <div className="card company-head">
-        <CompanyLogo name={company.name} size={72} />
+        <CompanyLogo name={company.name} website={company.website} size={72} />
         <div>
           <h1>{company.name}</h1>
           <p className="muted">{company.openJobs} open jobs{company.website && <> · <a href={company.website} target="_blank" rel="noopener noreferrer">{company.website.replace(/^https?:\/\/(www\.)?/, "")}</a></>}</p>

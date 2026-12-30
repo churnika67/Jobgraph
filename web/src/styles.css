@@ -409,3 +409,5 @@ blockquote { margin: 6px 0 0; padding: 6px 12px; border-left: 3px solid var(--li
 .boot { display: grid; place-items: center; gap: 12px; padding: 120px 20px; color: var(--muted); font-size: 14px; }
 .boot::before { content: ""; width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--brand); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.logo.img { background: #fff; border: 1px solid var(--line); place-items: center; overflow: hidden; }
+.logo.img img { display: block; object-fit: contain; }
