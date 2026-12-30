@@ -155,6 +155,8 @@ const ME = `id name email role headline location skills company { id name slug }
 export const Q = {
   me: `{ me { ${ME} } }`,
   stats: `{ stats { openJobs companies lastImportAt } }`,
+  authConfig: `{ authConfig { googleClientId } }`,
+  googleSignIn: `mutation($c:String!){ googleSignIn(credential:$c){ token newAccount } }`,
   login: `mutation($email:String!,$password:String!){ login(email:$email,password:$password){ token } }`,
   signUp: `mutation($input:SignUpInput!){ signUp(input:$input){ token } }`,
   search: `query($q:String!,$filter:JobFilter,$sort:JobSort,$after:String){ searchJobs(query:$q, filter:$filter, sort:$sort, first:20, after:$after){

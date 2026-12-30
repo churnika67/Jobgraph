@@ -1,3 +1,4 @@
+import { GOOGLE_CLIENT_ID, GoogleVerifier, googleVerifier } from "./google.js";
 import { GraphQLError } from "graphql";
 import { createSchema, createYoga, type Plugin } from "graphql-yoga";
 import depthLimit from "graphql-depth-limit";
@@ -27,6 +28,8 @@ export type ServerOptions = {
   fetchFn?: Fetch;
   /** Shared with background jobs (saved-search alerts) so their notifications arrive live. */
   pubsub?: PubSub;
+  /** Google sign-in. Defaults to GOOGLE_CLIENT_ID and Google's real token check; tests pass a fake. */
+  google?: { clientId: string | null; verify: GoogleVerifier | null };
 };
 
 const ORIGINS = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim()) : null;
@@ -41,6 +44,7 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
   const pubsub = opts.pubsub ?? makePubSub();
   const rateLimiter = opts.rateLimiter ?? new RateLimiter();
   const maxCost = opts.maxCost ?? MAX_COST;
+  const google = opts.google ?? { clientId: GOOGLE_CLIENT_ID, verify: GOOGLE_CLIENT_ID ? googleVerifier(GOOGLE_CLIENT_ID) : null };
   const matcher = typeof opts.matcher === "function" ? opts.matcher(db) : opts.matcher ?? new Matcher(db);
 
   const limits = <Plugin>{
@@ -115,6 +119,7 @@ export function buildServer(db: DB, opts: ServerOptions = {}) {
       rateLimiter,
       llmParser: opts.llmParser,
       matcher,
+      google,
       };
     },
   });

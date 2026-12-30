@@ -8,6 +8,7 @@ import * as he from "he";
 import type { DB } from "./db.js";
 import type { AppRow, Loaders } from "./loaders.js";
 import { hashPassword, signToken, verifyPassword } from "./auth.js";
+import type { GoogleVerifier } from "./google.js";
 import { parseWithRules } from "./search/rules.js";
 import type { JobFilter, Level } from "./search/vocab.js";
 import type { PubSub } from "./pubsub.js";
@@ -36,6 +37,8 @@ export type Context = {
   matcher: Matcher;
   ip: string;
   fetchFn: Fetch | undefined;
+  /** Google sign-in: the app's client id (null when not set up) and the token checker. */
+  google: { clientId: string | null; verify: GoogleVerifier | null };
 };
 
 // Company lookups call outside job feeds, so each caller gets a few per minute.
@@ -53,7 +56,7 @@ type JobRow = {
   last_seen_at: string | Date | null; reopened: number;
 };
 export type UserRow = {
-  id: number; name: string; email: string; password_hash: string; skills: string; role: "CANDIDATE" | "EMPLOYER";
+  id: number; name: string; email: string; password_hash: string | null; skills: string; role: "CANDIDATE" | "EMPLOYER";
   company_id: number | null; headline: string; location: string; resume_text: string | null; resume_filename: string | null;
   resume_updated_at: string | Date | null;
   work_authorization: WorkAuthorization | null; graduation: string | null; years_experience: number | null; has_clearance: boolean;
@@ -389,6 +392,7 @@ function slugify(name: string) {
 // ---- Resolvers ---------------------------------------------------------------------------------------
 
 export const resolvers = {
+  AuthPayload: { newAccount: (p: { newAccount?: boolean }) => !!p.newAccount },
   Query: {
     me: async (_: unknown, __: unknown, ctx: Context) =>
       ctx.userId == null ? null : ((await ctx.db.get("SELECT * FROM users WHERE id = ?", [ctx.userId])) ?? null),
@@ -451,6 +455,7 @@ export const resolvers = {
       if (first < 1 || first > MAX_PAGE_SIZE) throw err(`first must be between 1 and ${MAX_PAGE_SIZE}.`, "BAD_USER_INPUT");
       return ctx.db.all("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?", [userId, first]);
     },
+    authConfig: (_: unknown, __: unknown, ctx: Context) => ({ googleClientId: ctx.google.clientId }),
     stats: async (_: unknown, __: unknown, ctx: Context) => {
       const r = await ctx.db.get<{ open_jobs: number; companies: number; last: string | Date | null; matchable: number }>(
         `SELECT (SELECT COUNT(*)::int FROM jobs WHERE status = 'OPEN') AS open_jobs,
@@ -519,8 +524,34 @@ export const resolvers = {
       const e = rawEmail.trim().toLowerCase();
       limit(ctx, `login:${e}`);
       const user = await ctx.db.get<UserRow>("SELECT * FROM users WHERE email = ?", [e]);
-      if (!user || !verifyPassword(password, user.password_hash)) throw err("Wrong email or password.", "UNAUTHENTICATED");
+      if (user && !user.password_hash) throw err("This account signs in with Google. Press Continue with Google.", "UNAUTHENTICATED");
+      if (!user || !verifyPassword(password, user.password_hash!)) throw err("Wrong email or password.", "UNAUTHENTICATED");
       return { token: signToken(user.id), user };
+    },
+    googleSignIn: async (_: unknown, { credential }: { credential: string }, ctx: Context) => {
+      const verify = ctx.google.verify;
+      if (!verify) throw err("Google sign-in isn't set up on this server yet.", "BAD_USER_INPUT");
+      limit(ctx, `google:${ctx.ip}`);
+      let id;
+      try {
+        id = await verify(credential);
+      } catch {
+        throw err("Google sign-in didn't go through. Please try again.", "UNAUTHENTICATED");
+      }
+      return ctx.db.tx(async (t) => {
+        // Same Google account as before, then an existing account with that (Google-verified) email, then a new job seeker.
+        let user = await t.get<UserRow>("SELECT * FROM users WHERE google_sub = ?", [id.sub]);
+        if (user) return { token: signToken(user.id), user, newAccount: false };
+        user = await t.get<UserRow>("UPDATE users SET google_sub = ? WHERE email = ? AND google_sub IS NULL RETURNING *", [id.sub, id.email]);
+        if (user) return { token: signToken(user.id), user, newAccount: false };
+        if (await t.get("SELECT 1 FROM users WHERE email = ?", [id.email]))
+          throw err("This email is linked to a different Google account.", "BAD_USER_INPUT");
+        user = (await t.get<UserRow>(
+          "INSERT INTO users (name, email, password_hash, role, google_sub) VALUES (?, ?, NULL, 'CANDIDATE', ?) RETURNING *",
+          [id.name, id.email, id.sub],
+        ))!;
+        return { token: signToken(user.id), user, newAccount: true };
+      });
     },
     updateProfile: async (_: unknown, { input }: { input: unknown }, ctx: Context) => {
       const userId = requireUser(ctx);

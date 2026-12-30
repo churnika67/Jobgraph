@@ -77,6 +77,27 @@ describe("job search", () => {
   });
 });
 
+describe("sign in", () => {
+  it("signs in with email, and shows Google sign-in only when the server has it set up", async () => {
+    const calls = mockApi(candidate, { "authConfig": { authConfig: { googleClientId: null } } });
+    renderAt("/login");
+    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((c) => c.query.includes("authConfig"))).toBe(true));
+    expect(screen.queryByTestId("google-button")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Email"), "a@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "secret-pass");
+    await userEvent.click(screen.getByRole("button", { name: "Show password" }));
+    expect(screen.getByLabelText("Password")).toHaveAttribute("type", "text");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(calls.find((c) => c.query.includes("login("))!.variables).toMatchObject({ email: "a@example.com", password: "secret-pass" }));
+    cleanup();
+    mockApi(null, { "authConfig": { authConfig: { googleClientId: "id.apps.googleusercontent.com" } } });
+    renderAt("/login");
+    expect(await screen.findByTestId("google-button")).toBeInTheDocument();
+    expect(screen.getByRole("separator")).toHaveTextContent("or");
+  });
+});
+
 describe("job seeker", () => {
   it("Easy Applies with their resume and sees their skill match", async () => {
     localStorage.setItem("jobgraph.token", "t");

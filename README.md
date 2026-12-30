@@ -108,6 +108,7 @@ A saved search stores the sentence, not a frozen filter, so it reruns through th
 - Two roles. Employers belong to a company and can't claim the name of an imported company.
 - Only the company's employers can see a job's applicants or move Easy Apply applications. Candidates move only their own tracked applications. Status moves are conditional updates, so two racing moves can't both win, and `UNIQUE (user_id, job_id)` stops double applies.
 - Resume files are served only to their owner or to an employer the candidate applied to.
+- **Sign in with Google** (job seekers): the web app shows Google's button, and the API checks the ID token itself against Google's published keys: RS256 signature, this app's client id as the audience, Google as the issuer, not expired, and a verified email (`src/google.ts`). A returning Google user is found by Google's stable account id; an existing JobGraph account with the same verified email is linked to it. Google-only accounts have no password. The button appears only when `GOOGLE_CLIENT_ID` is set on the API.
 - Sign-in and sign-up are rate limited per email, writes per user. Query depth and an estimated query cost are capped before any SQL runs. Unknown errors are masked so SQL never leaks.
 
 ### Performance
@@ -135,9 +136,10 @@ Set `DATABASE_URL` to use PostgreSQL. `SEED=0` skips the demo accounts and `IMPO
 - **Visa sponsorship (3 tests):** employer-name normalization, merging legal entities, and API tests for the per-job record, the company breakdown and the sponsors filter.
 - **Freshness (4 tests):** age grading, reposts (same id reopened, or a new id for a closed role), talent-pool wording and the stale filter.
 - **Eligibility (35 tests):** real posting sentences with the rule each one states, sentences that must not trigger a rule, graduation windows, verdicts for different profiles, and API tests that the filter agrees with the verdicts and that profile facts stay private.
+- **Google sign-in (4 tests):** first sign-in creates a job seeker and the next one finds it, linking to an existing account by verified email, a second Google account can't take that email, bad tokens, the server without Google set up, and the real token check rejecting a wrong audience, a wrong issuer, an unverified email and a forged signature.
 - **Job alerts (3 tests):** saving and de-duplicating, one grouped alert after an import with no repeat on the next run, the "Jobs I can get" variant matching fewer jobs, sign-in, length and count limits, and that nobody can see or delete another person's alerts.
 - **API (52 tests):** import (parsing, upserts, closing missing jobs, broken boards), search and filters, pagination, sign-up and sign-in, resume upload (PDF and text), Easy Apply and tracked applications, employer permissions, notifications and subscriptions (one user never receives another's events), race conditions, rate limits and cost limits. CI runs them on PostgreSQL 16 and on PGlite.
-- **Web (16 tests):** search, job alerts and the Saved page, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box, the sponsors filter, the resume fit and the best-match sort.
+- **Web (17 tests):** search, sign-in (email, show password, Google button only when set up), job alerts and the Saved page, filters, Easy Apply, external jobs, the board, employer review, role checks, the eligibility box, the "Jobs I can get" filter, the profile form, stale-job warnings, the stale filter, the sponsorship box, the sponsors filter, the resume fit and the best-match sort.
 - **End to end:** a new job seeker signs up, uploads a resume, searches and applies; in a second browser the employer opens the applicant and moves them to Interview; the job seeker's window updates live.
 
 ## Search evals

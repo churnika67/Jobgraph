@@ -288,7 +288,14 @@ export const typeDefs = /* GraphQL */ `
     jobs: Int!
   }
 
-  type AuthPayload { token: String!, user: User! }
+  type AuthPayload {
+    token: String!
+    user: User!
+    "True when this sign-in just created the account (so the app can open the profile setup)."
+    newAccount: Boolean!
+  }
+  "What the sign-in page needs to know. googleClientId is null when Google sign-in isn't set up."
+  type AuthConfig { googleClientId: String }
 
   input SignUpInput {
     name: String!
@@ -328,6 +335,7 @@ export const typeDefs = /* GraphQL */ `
     pipeline: [StatusCount!]!
     notifications(first: Int = 20): [Notification!]!
     stats: Stats!
+    authConfig: AuthConfig!
     "Employer: every job your company posted, open or closed."
     myJobs: [Job!]!
     "Employer: applicants to one of your jobs."
@@ -339,6 +347,8 @@ export const typeDefs = /* GraphQL */ `
     lookupCompany(query: String!): CompanyLookup!
     signUp(input: SignUpInput!): AuthPayload!
     login(email: String!, password: String!): AuthPayload!
+    "Signs in (or signs up as a job seeker) with the ID token from Google's Sign in with Google button."
+    googleSignIn(credential: String!): AuthPayload!
     updateProfile(input: ProfileInput!): User!
     "PDF or plain text, up to 2 MB."
     uploadResume(file: File!): User!
